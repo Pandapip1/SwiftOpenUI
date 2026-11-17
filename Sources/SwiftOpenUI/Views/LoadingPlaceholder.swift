@@ -5,12 +5,12 @@ import Foundation
 /// draw what they already know at once and these for the rest, so nothing
 /// waits on a load before it appears.
 public struct LoadingPlaceholder: View {
-    private let width: CGFloat?
-    private let height: CGFloat
-    private let cornerRadius: CGFloat
+    private let width: Double?
+    private let height: Double
+    private let cornerRadius: Double
 
     /// A block `height` points tall, `width` wide (or as wide as offered).
-    public init(width: CGFloat? = nil, height: CGFloat, cornerRadius: CGFloat = 6) {
+    public init(width: Double? = nil, height: Double, cornerRadius: Double = 6) {
         self.width = width
         self.height = height
         self.cornerRadius = cornerRadius
