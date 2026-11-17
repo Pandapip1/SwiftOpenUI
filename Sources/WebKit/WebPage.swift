@@ -92,6 +92,27 @@ public final class WebPage {
         self.init(configuration: configuration, initialURL: nil, navigationDecider: navigationDecider)
     }
 
+    /// A page of `kind` with its own new, non-persistent store, in which
+    /// `userScripts` run. The same API as on Apple platforms, where pages are
+    /// prepared ahead of time; a WebKitGTK view is made when it is first shown,
+    /// so there is nothing to prepare here.
+    public convenience init(prepared kind: Kind, userScripts: [WKUserScript] = [],
+                            navigationDecider: (any NavigationDeciding)? = nil) {
+        var configuration = Configuration()
+        for script in userScripts { configuration.userContentController.addUserScript(script) }
+        self.init(configuration: configuration, initialURL: nil, navigationDecider: navigationDecider)
+    }
+
+    /// A kind of page an app opens again and again (a sign-in page, say).
+    public struct Kind: Hashable, Sendable {
+        public let name: String
+        public init(_ name: String) { self.name = name }
+    }
+
+    /// Keeps one page of `kind` prepared on platforms where making one stalls
+    /// the main thread. WebKitGTK makes its view lazily, so this does nothing.
+    public static func prepare(_ kind: Kind) {}
+
     @_spi(SwiftOpenUIBackend)
     public init(configuration: Configuration = Configuration(), initialURL: URL?,
                 navigationDecider: (any NavigationDeciding)? = nil) {

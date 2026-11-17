@@ -62,6 +62,30 @@ public final class WebPage {
         webView.navigationDelegate = navigationDelegate
     }
 
+    /// A page of `kind`, prepared ahead of time when one is ready (see
+    /// `WebPage.prepare`), otherwise made now. Either way it has its own new,
+    /// non-persistent data store, and `userScripts` run in it.
+    public init(prepared kind: Kind, userScripts: [WKUserScript] = [],
+                navigationDecider: (any NavigationDeciding)? = nil) {
+        webView = PreparedWebViews.shared.take(kind)
+        for script in userScripts { webView.configuration.userContentController.addUserScript(script) }
+        navigationDelegate = navigationDecider.map(NavigationDelegate.init)
+        webView.navigationDelegate = navigationDelegate
+    }
+
+    /// A kind of page an app opens again and again (a sign-in page, say).
+    public struct Kind: Hashable, Sendable {
+        public let name: String
+        public init(_ name: String) { self.name = name }
+    }
+
+    /// Keeps one page of `kind` prepared, made while the main thread is idle,
+    /// so that opening one doesn't stall the main thread. Prepared pages are
+    /// isolated like any other: each is used once and has its own new store.
+    public static func prepare(_ kind: Kind) {
+        PreparedWebViews.shared.register(kind)
+    }
+
     public func load(_ url: URL?) {
         guard let url else { return }
         webView.load(URLRequest(url: url))
