@@ -7,7 +7,27 @@ import Glibc
 
 /// When this process started, for launch timing.
 public enum ProcessLaunch {
-/// Milliseconds since this process started, including the time before
+    /// Whether a debugger is attached to this process. A debugger stops the
+    /// process briefly whenever a library loads, which looks like a busy main
+    /// thread to anything timing it.
+    nonisolated public static var isDebuggerAttached: Bool {
+        #if canImport(Darwin)
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0 else { return false }
+        return info.kp_proc.p_flag & P_TRACED != 0
+        #elseif os(Linux)
+        guard let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8),
+              let line = status.split(separator: "\n").first(where: { $0.hasPrefix("TracerPid:") })
+        else { return false }
+        return line.dropFirst("TracerPid:".count).trimmingCharacters(in: .whitespaces) != "0"
+        #else
+        return false
+        #endif
+    }
+
+    /// Milliseconds since this process started, including the time before
     /// `main` (loading and linking); -1 where the start time is unknown.
     nonisolated public static func elapsedMilliseconds() -> Int {
         guard let start = startTime() else { return -1 }
