@@ -487,6 +487,10 @@ public struct BrowserTabContainer<Content: View>: View {
     /// stay mounted like every page). A launch with many restored tabs would
     /// otherwise build all their pages before anything appears.
     @State private var mountsEveryPage = false
+    /// The size each page was last laid out at while visible. A page nobody
+    /// can see keeps it, so resizing the tab area (rotating, resizing the
+    /// window) lays out only the pages in view; the others catch up when shown.
+    @State private var visiblePageSizes: [UUID: CGSize] = [:]
     @Environment(\.browserTabControls) private var tabControls
     @Environment(\.browserWindowItem) private var windowItem
 
@@ -581,9 +585,11 @@ public struct BrowserTabContainer<Content: View>: View {
                         max(card.width / max(area.width, 1), card.height / max(area.height, 1))
                     } ?? 1
                     let isInteractive = isSelected && !isShowingOverview
+                    let isVisible = card != nil || isInteractive
+                    let pageSize = isVisible ? area.size : visiblePageSizes[item.id, default: area.size]
                     if mountsEveryPage || isSelected {
                     content(item)
-                        .frame(width: area.width, height: area.height)
+                        .frame(width: pageSize.width, height: pageSize.height)
                         .clipShape(BrowserTabPageClip(
                             cornerRadius: card.map { _ in BrowserTabOverviewCard.cornerRadius / max(scale, 0.01) },
                             size: card.map { CGSize(width: $0.width / max(scale, 0.01), height: $0.height / max(scale, 0.01)) }))
@@ -621,6 +627,10 @@ public struct BrowserTabContainer<Content: View>: View {
                 }
             }
             .frame(width: area.width, height: area.height, alignment: .topLeading)
+            .onAppear { rememberVisiblePageSizes(area.size, cards: layout.cards.keys) }
+            .onChange(of: area.size) { _, size in rememberVisiblePageSizes(size, cards: layout.cards.keys) }
+            .onChange(of: selection.wrappedValue) { _, _ in rememberVisiblePageSizes(area.size, cards: layout.cards.keys) }
+            .onChange(of: Set(layout.cards.keys)) { _, cards in rememberVisiblePageSizes(area.size, cards: cards) }
             .task {
                 // After the first frame (the selected page alone), mount the
                 // rest without animation.
@@ -634,6 +644,18 @@ public struct BrowserTabContainer<Content: View>: View {
                 BrowserTabPageClip(cornerRadius: nil, bounds: layout.viewport == nil ? nil : visible)
             }
         }
+    }
+
+    /// Records the size the pages in view are laid out at: the selected page,
+    /// and every page shown in an overview card.
+    private func rememberVisiblePageSizes<IDs: Sequence>(_ size: CGSize, cards: IDs) where IDs.Element == UUID {
+        var sizes = visiblePageSizes
+        sizes[selection.wrappedValue] = size
+        for id in cards { sizes[id] = size }
+        // Closed tabs are forgotten.
+        let open = Set(items.map(\.id))
+        sizes = sizes.filter { open.contains($0.key) }
+        if sizes != visiblePageSizes { visiblePageSizes = sizes }
     }
 
     #if !os(iOS) && !os(tvOS)
