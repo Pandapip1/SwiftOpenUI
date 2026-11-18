@@ -254,6 +254,22 @@ extension EnvironmentValues {
     }
 }
 
+public extension View {
+    /// Lays a page out without showing it, to prepare it ahead of time (the
+    /// first time a view type is drawn costs the most). The page is never
+    /// visible, takes no input, isn't in the accessibility tree, and counts
+    /// as off screen: its `browserTaskOnceVisible` and
+    /// `browserTaskWhileVisible` work doesn't start and its page toolbar
+    /// items stay out of the window.
+    func browserPageOffscreen() -> some View {
+        environment(\.isBrowserTabVisible, false)
+            .environment(\.isBrowserTabToolbarActive, false)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 #if !BACKEND_GTK
 public enum BrowserTabToolbarPlacement: Sendable {
     case leading, principal, trailing

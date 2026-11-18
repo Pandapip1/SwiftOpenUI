@@ -23,6 +23,15 @@ public final class PreparedWebViews {
     private var prepared: [WebPage.Kind: WKWebView] = [:]
     private var scheduled: Set<WebPage.Kind> = []
 
+    /// Whether preparation should wait (the device is saving energy or running
+    /// hot). While it answers true nothing is prepared ahead of time; views
+    /// are still made on demand by `take`. The app sets it from its
+    /// background-work policy.
+    public var defersPreparation: @MainActor () -> Bool = { false }
+
+    /// How long to wait before asking again while preparation is deferred.
+    private static let deferredRetry: DispatchTimeInterval = .seconds(30)
+
     /// How long after a request the main thread is given before a view is made.
     private static let idleDelay: DispatchTimeInterval = .seconds(1)
 
@@ -64,14 +73,18 @@ public final class PreparedWebViews {
 
     /// Makes a view once the main run loop is free: after a short delay, and
     /// only in the default run-loop mode, so not during a scroll or a drag.
-    private func scheduleIdlePreparation(of kind: WebPage.Kind) {
+    private func scheduleIdlePreparation(of kind: WebPage.Kind, after delay: DispatchTimeInterval = PreparedWebViews.idleDelay) {
         guard configurers[kind] != nil, prepared[kind] == nil, scheduled.insert(kind).inserted else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.idleDelay) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             RunLoop.main.perform(inModes: [.default]) {
                 MainActor.assumeIsolated {
                     let pool = PreparedWebViews.shared
                     pool.scheduled.remove(kind)
                     guard pool.configurers[kind] != nil, pool.prepared[kind] == nil else { return }
+                    guard !pool.defersPreparation() else {
+                        pool.scheduleIdlePreparation(of: kind, after: Self.deferredRetry)
+                        return
+                    }
                     pool.prepared[kind] = pool.make(kind)
                 }
             }

@@ -69,21 +69,21 @@ struct CreateBundlePlugin: CommandPlugin {
         }
 
         // Find the built executable — match by product name or product.exe (Windows).
-        // Use URL-based filename extraction because SPM Path.lastComponent may not
-        // handle Windows backslash separators correctly on all platforms.
+        // PackagePlugin's URLs (not the deprecated Path) give the filename on every
+        // platform, Windows backslash separators included.
         guard let artifact = buildResult.builtArtifacts.first(where: {
             guard $0.kind == .executable else { return false }
-            let name = URL(fileURLWithPath: $0.path.string).lastPathComponent
+            let name = $0.url.lastPathComponent
             return name == product || name == "\(product).exe"
         }) else {
             throw CreateBundleError.buildFailed("Could not find built executable for \(product)")
         }
 
-        let executablePath = artifact.path
-        let executableFilename = URL(fileURLWithPath: artifact.path.string).lastPathComponent
+        let executableURL = artifact.url
+        let executableFilename = artifact.url.lastPathComponent
 
         // Create bundle structure
-        let packageDir = URL(fileURLWithPath: context.package.directory.string)
+        let packageDir = context.package.directoryURL
         let outputDir = packageDir.appendingPathComponent(".build/bundles")
         let bundleDir = outputDir.appendingPathComponent("\(product).app")
 
@@ -97,18 +97,18 @@ struct CreateBundlePlugin: CommandPlugin {
         #if os(macOS)
         try createMacOSBundle(
             bundleDir: bundleDir, product: product,
-            executablePath: executablePath, fm: fm
+            executableURL: executableURL, fm: fm
         )
         #elseif os(Windows)
         try createWindowsBundle(
             bundleDir: bundleDir, product: product,
-            executablePath: executablePath,
+            executableURL: executableURL,
             executableFilename: executableFilename, fm: fm
         )
         #else
         try createLinuxBundle(
             bundleDir: bundleDir, product: product,
-            executablePath: executablePath, fm: fm
+            executableURL: executableURL, fm: fm
         )
         #endif
 
@@ -153,7 +153,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
     private func createMacOSBundle(
         bundleDir: URL, product: String,
-        executablePath: Path, fm: FileManager
+        executableURL: URL, fm: FileManager
     ) throws {
         let contentsDir = bundleDir.appendingPathComponent("Contents")
         let macosDir = contentsDir.appendingPathComponent("MacOS")
@@ -164,7 +164,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
         // Copy executable
         let destExec = macosDir.appendingPathComponent(product)
-        try fm.copyItem(at: URL(fileURLWithPath: executablePath.string), to: destExec)
+        try fm.copyItem(at: executableURL, to: destExec)
         print("  Executable: Contents/MacOS/\(product)")
 
         // Generate Info.plist
@@ -178,7 +178,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
     private func createLinuxBundle(
         bundleDir: URL, product: String,
-        executablePath: Path, fm: FileManager
+        executableURL: URL, fm: FileManager
     ) throws {
         let resourcesDir = bundleDir.appendingPathComponent("Resources")
         let libDir = bundleDir.appendingPathComponent("lib")
@@ -187,7 +187,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
         // Copy executable to bundle root
         let destExec = bundleDir.appendingPathComponent(product)
-        try fm.copyItem(at: URL(fileURLWithPath: executablePath.string), to: destExec)
+        try fm.copyItem(at: executableURL, to: destExec)
         print("  Executable: \(product)")
         print("  Created: lib/ (place shared libraries here)")
 
@@ -202,7 +202,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
     private func createWindowsBundle(
         bundleDir: URL, product: String,
-        executablePath: Path, executableFilename: String,
+        executableURL: URL, executableFilename: String,
         fm: FileManager
     ) throws {
         let resourcesDir = bundleDir.appendingPathComponent("Resources")
@@ -210,7 +210,7 @@ struct CreateBundlePlugin: CommandPlugin {
 
         // Copy executable with its original filename (.exe)
         let destExec = bundleDir.appendingPathComponent(executableFilename)
-        try fm.copyItem(at: URL(fileURLWithPath: executablePath.string), to: destExec)
+        try fm.copyItem(at: executableURL, to: destExec)
         print("  Executable: \(executableFilename)")
 
         // Generate Info.json (executableName is the logical name, not the filename)

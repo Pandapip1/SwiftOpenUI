@@ -41,7 +41,7 @@ public final class WebPage {
     }
 
     fileprivate let webView: WKWebView
-    private let navigationDelegate: NavigationDelegate?
+    private let navigationDelegate: NavigationDelegate
     public var url: URL? { webView.url }
     /// The store the page keeps its cookies, storage and cache in.
     public var websiteDataStore: WKWebsiteDataStore { webView.configuration.websiteDataStore }
@@ -58,7 +58,7 @@ public final class WebPage {
         native.websiteDataStore = configuration.websiteDataStore
         native.userContentController = configuration.userContentController
         webView = WKWebView(frame: .zero, configuration: native)
-        navigationDelegate = navigationDecider.map(NavigationDelegate.init)
+        navigationDelegate = NavigationDelegate(navigationDecider)
         webView.navigationDelegate = navigationDelegate
     }
 
@@ -69,7 +69,7 @@ public final class WebPage {
                 navigationDecider: (any NavigationDeciding)? = nil) {
         webView = PreparedWebViews.shared.take(kind)
         for script in userScripts { webView.configuration.userContentController.addUserScript(script) }
-        navigationDelegate = navigationDecider.map(NavigationDelegate.init)
+        navigationDelegate = NavigationDelegate(navigationDecider)
         webView.navigationDelegate = navigationDelegate
     }
 
@@ -121,16 +121,23 @@ public final class WebPage {
     }
 }
 
-/// Bridges `WKNavigationDelegate` to the page's decider. WebKit calls the
-/// delegate on the main thread, and its decision handler is main-actor.
+/// Bridges `WKNavigationDelegate` to the page's decider, and keeps the page
+/// alive when WebKit ends its content process (memory pressure, a crash):
+/// the page reloads instead of staying blank. WebKit calls the delegate on
+/// the main thread, and its decision handler is main-actor.
 @MainActor
 private final class NavigationDelegate: NSObject, WKNavigationDelegate {
-    private let decider: any WebPage.NavigationDeciding
+    private let decider: (any WebPage.NavigationDeciding)?
 
-    init(_ decider: any WebPage.NavigationDeciding) { self.decider = decider }
+    init(_ decider: (any WebPage.NavigationDeciding)?) { self.decider = decider }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        guard let decider else { return decisionHandler(.allow) }
         let action = WebPage.NavigationAction(
             request: navigationAction.request,
             isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true
