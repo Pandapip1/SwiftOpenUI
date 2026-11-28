@@ -28,13 +28,15 @@ private final class NextFrame: NSObject {
     func start() {
         #if canImport(UIKit)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-        #else
-        guard let link = NSScreen.main?.displayLink(target: self, selector: #selector(tick(_:))) else {
-            DispatchQueue.main.async { self.fire() }
-            return
-        }
-        #endif
         link.add(to: .main, forMode: .common)
+        #else
+        // A screen's display link only ticks while the app is drawing to that
+        // screen, so on the Mac the frame's transaction tells instead: its
+        // completion runs once the transaction holding the frame has committed.
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { MainActor.assumeIsolated { self.fire() } }
+        CATransaction.commit()
+        #endif
     }
 
     @objc private func tick(_ link: CADisplayLink) {
