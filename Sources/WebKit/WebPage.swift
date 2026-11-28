@@ -1,4 +1,5 @@
 import Foundation
+import PlatformSupport
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -13,6 +14,10 @@ public final class WebPage {
         /// after it closes. Persistence is an explicit opt-in: set `.default()`.
         public var websiteDataStore: WKWebsiteDataStore = .nonPersistent()
         public var userContentController = WKUserContentController()
+        /// What the page tells sites it is (see `BrowserIdentity`). nil: the
+        /// engine's own user agent, or `customUserAgent`. WebKitGTK's own
+        /// already identifies as Safari, so `.platformBrowser` keeps it.
+        public var identity: BrowserIdentity?
         public init() {}
     }
 
@@ -97,6 +102,7 @@ public final class WebPage {
                 navigationDecider: (any NavigationDeciding)? = nil) {
         self.configuration = configuration
         self.navigationDecider = navigationDecider
+        if case .requested(let requested) = configuration.identity { customUserAgent = requested }
         if let initialURL { pendingLoad = .request(URLRequest(url: initialURL)) }
     }
 

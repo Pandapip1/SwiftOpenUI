@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import WebKit
+import PlatformSupport
 
 /// The SwiftUI WebKit model API, available on older Apple releases through
 /// `WKWebView`. Keeping this in SwiftOpenUI lets applications use the same
@@ -15,6 +16,9 @@ public final class WebPage {
         /// `.default()`, or a store deliberately shared between pages.
         public var websiteDataStore: WKWebsiteDataStore = .nonPersistent()
         public var userContentController = WKUserContentController()
+        /// What the page tells sites it is (see `BrowserIdentity`). nil: the
+        /// embedded web view's own user agent, or `customUserAgent`.
+        public var identity: BrowserIdentity?
         public init() {}
     }
 
@@ -57,9 +61,45 @@ public final class WebPage {
         let native = WKWebViewConfiguration()
         native.websiteDataStore = configuration.websiteDataStore
         native.userContentController = configuration.userContentController
+        var userAgent: String?
+        switch configuration.identity {
+        case .requested(let requested): userAgent = requested
+        case .platformBrowser(let mobile): userAgent = Self.presentAsSafari(native, mobile: mobile)
+        case nil: break
+        }
         webView = WKWebView(frame: .zero, configuration: native)
+        webView.customUserAgent = userAgent
         navigationDelegate = navigationDecider.map(NavigationDelegate.init)
         webView.navigationDelegate = navigationDelegate
+    }
+
+    /// Makes the page identify as Safari does here, mobile or desktop. Returns
+    /// a whole user agent where WebKit has no such mode of its own (mobile on
+    /// the Mac); otherwise WebKit builds it, with Safari's application name.
+    private static func presentAsSafari(_ native: WKWebViewConfiguration, mobile: Bool) -> String? {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        #if os(macOS)
+        let version = "\(system.majorVersion >= 26 ? system.majorVersion : system.majorVersion + 3).\(system.minorVersion)"
+        guard !mobile else {
+            return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                + "Version/\(version) Mobile/15E148 Safari/604.1"
+        }
+        native.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+        #else
+        #if os(visionOS)
+        let major = system.majorVersion >= 26 ? system.majorVersion : system.majorVersion + 16
+        #else
+        let major = system.majorVersion
+        #endif
+        let version = "\(major).\(system.minorVersion)"
+        if mobile {
+            native.applicationNameForUserAgent = "Version/\(version) Mobile/15E148 Safari/604.1"
+        } else {
+            native.defaultWebpagePreferences.preferredContentMode = .desktop
+            native.applicationNameForUserAgent = "Version/\(version) Safari/605.1.15"
+        }
+        #endif
+        return nil
     }
 
     public func load(_ url: URL?) {
