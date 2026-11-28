@@ -143,7 +143,7 @@ public enum AtomicFile {
         }
     }
 
-    @TaskLocal public static var simulatedSpace: SimulatedSpace?
+    @TaskLocal public static var simulatedSpace: SimulatedSpace? = nil
 
     // MARK: system calls
 
