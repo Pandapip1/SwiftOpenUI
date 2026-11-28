@@ -40,11 +40,32 @@ public enum AtomicFile {
         syncDirectory(of: url)
     }
 
+    /// The contents of `url`: nil only when there is no such file. Any other
+    /// failure (the device locked before its first unlock, an I/O error)
+    /// throws, so a store never takes a file it couldn't read for an empty
+    /// one and writes that over it.
+    public static func contents(of url: URL) throws -> Data? {
+        do {
+            return try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return nil
+        }
+    }
+
     /// Moves `source` to `destination` in one step: a rename on the same
     /// volume; across volumes a synced copy beside the destination renamed
     /// into place, then the source removed. Without `replacing`, an existing
     /// destination is never overwritten (the move fails with `EEXIST`).
     public static func move(_ source: URL, to destination: URL, replacing: Bool) throws {
+        // A file someone just wrote is on disk before it is renamed in.
+        let file = open(source.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        if file >= 0 {
+            var status = stat()
+            if fstat(file, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG { _ = try? barrier(file) }
+            close(file)
+        }
         do {
             try rename(source, to: destination, replacing: replacing)
         } catch let error as POSIXError where error.code == .EXDEV {
