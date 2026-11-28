@@ -125,7 +125,7 @@ if !gtkBackendEnabled {
     // API name as Apple's framework and would shadow it in that build graph.
     targets.append(.target(
         name: "BackendSwiftUI",
-        dependencies: ["SwiftOpenUICore", "MediaScrubberLayout"],
+        dependencies: ["SwiftOpenUICore", "MediaScrubberLayout", "PlatformSupport"],
         path: "Sources/Backend/SwiftUI",
         swiftSettings: gtkSwiftSettings,
         linkerSettings: [
@@ -198,7 +198,7 @@ if !gtkBackendEnabled {
 targets += [
     .target(
         name: "WebKit",
-        dependencies: ["SwiftOpenUICore"],
+        dependencies: ["SwiftOpenUICore", "PlatformSupport"],
         path: "Sources/WebKit",
         swiftSettings: gtkSwiftSettings
     ),
