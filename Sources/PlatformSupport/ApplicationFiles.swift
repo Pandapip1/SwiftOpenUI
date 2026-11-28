@@ -61,9 +61,9 @@ public enum FileProtection {
     /// file protection). Elsewhere an ordinary atomic write.
     public static func writeProtected(_ data: Data, to url: URL) throws {
         #if os(iOS)
-        try data.write(to: url, options: [.atomic, .completeFileProtection])
+        try AtomicFile.write(data, to: url, protection: .complete)
         #else
-        try data.write(to: url, options: [.atomic])
+        try AtomicFile.write(data, to: url)
         #endif
     }
 
