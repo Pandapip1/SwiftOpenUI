@@ -37,8 +37,8 @@ public enum HelperProcess {
     }
 
     /// The key under which an XPC helper receives its end of the socket pair, in the one message
-    /// the app sends it (the XPC service reads it with `xpc_dictionary_dup_fd`).
-    public static let xpcChannelKey = "channel"
+    /// the app sends it.
+    static let xpcChannelKey = "channel"
 
     /// How a helper is started.
     public struct Launcher: Sendable {
@@ -147,6 +147,44 @@ public enum HelperProcess {
             #endif
         }
     }
+
+    #if os(macOS)
+    /// The helper's side of an XPC service, as its whole main: for each connection the app opens,
+    /// runs `serve` on a thread of its own (with `stackSize`) with that connection's end of the
+    /// socket pair, and exits when `serve` returns or the app goes away.
+    ///
+    /// XPC calls its handlers on its own queues. `serve` is `@Sendable`, so it is never isolated to
+    /// the main actor, even when written in a service's top-level code (which is main-actor code):
+    /// a main-actor callback run on an XPC queue traps (`dispatch_assert_queue`).
+    public static func serveXPCService(stackSize: Int, _ serve: @escaping @Sendable (_ fd: Int32) -> Void) -> Never {
+        xpcServe.withLock { $0 = XPCServe(stackSize: stackSize, serve: serve) }
+        xpc_main { connection in
+            xpc_connection_set_event_handler(connection) { event in HelperProcess.acceptXPCEvent(event) }
+            xpc_connection_resume(connection)
+        }
+    }
+
+    private struct XPCServe: Sendable {
+        let stackSize: Int
+        let serve: @Sendable (Int32) -> Void
+    }
+
+    private static let xpcServe = Mutex<XPCServe?>(nil)
+
+    private static func acceptXPCEvent(_ event: xpc_object_t) {
+        if xpc_get_type(event) == XPC_TYPE_ERROR { exit(0) }
+        guard xpc_get_type(event) == XPC_TYPE_DICTIONARY,
+              let service = xpcServe.withLock({ $0 }) else { return }
+        let fd = xpc_dictionary_dup_fd(event, xpcChannelKey)
+        guard fd >= 0 else { return }
+        let thread = Thread {
+            service.serve(fd)
+            exit(0)
+        }
+        thread.stackSize = service.stackSize
+        thread.start()
+    }
+    #endif
 
     /// The helper's side, first thing in its main: closes every descriptor it inherited except
     /// stdin, stdout and stderr, and confines the process where the platform allows it (Linux: no
