@@ -1,8 +1,5 @@
 #if canImport(SwiftUI)
 import Foundation
-#if canImport(DeclaredAgeRange)
-import DeclaredAgeRange
-#endif
 #if canImport(PermissionKit)
 import PermissionKit
 #endif
@@ -49,29 +46,19 @@ public enum SystemParentalControls {
     /// `activeParentalControls` is non-empty, or which a guardian declared,
     /// means supervised. Screen Time content restrictions are not readable
     /// without the Family Controls entitlement, so no content limit is given.
+    /// No answer (`DeclaredAgeRangeRequest`) is `.unavailable`.
+    ///
+    /// `usingAgeRange`: false where the app does not use the age-range
+    /// signal at all; Apple has no other readable source, so `.unavailable`
+    /// without asking the system.
     @MainActor
-    public static func status() async -> Status {
+    public static func status(usingAgeRange: Bool = true) async -> Status {
+        guard usingAgeRange else { return .unavailable }
         #if canImport(DeclaredAgeRange) && (os(iOS) || os(macOS) || os(visionOS))
         guard #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) else { return .unavailable }
-        do {
-            #if os(macOS)
-            guard let app = NSApp, let window = app.keyWindow ?? app.mainWindow ?? app.windows.first else { return .unavailable }
-            let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 13, 16, 18, in: window)
-            #else
-            guard let presenter = topViewController() else { return .unavailable }
-            let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 13, 16, 18, in: presenter)
-            #endif
-            switch response {
-            case .declinedSharing:
-                return .unavailable
-            case .sharing(let range):
-                let managed = !range.activeParentalControls.isEmpty || range.ageRangeDeclaration == .guardianDeclared
-                return managed ? .supervised(allowsInstallingApps: false, contentAgeLimit: nil) : .notSupervised
-            @unknown default:
-                return .unavailable
-            }
-        } catch {
-            return .unavailable
+        switch await DeclaredAgeRangeRequest.ask(13, 16, 18) {
+        case .sharing(_, _, let supervised): return supervised ? .supervised(allowsInstallingApps: false, contentAgeLimit: nil) : .notSupervised
+        case .declined, nil: return .unavailable
         }
         #else
         return .unavailable

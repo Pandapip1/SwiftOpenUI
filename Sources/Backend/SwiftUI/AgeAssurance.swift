@@ -1,13 +1,5 @@
 #if canImport(SwiftUI)
 import Foundation
-#if canImport(DeclaredAgeRange)
-import DeclaredAgeRange
-#endif
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
 /// The platform's answer to "how old is the person using this device?",
 /// asked at the moment a decision needs it. Nothing here caches or stores
@@ -31,8 +23,9 @@ public enum AgeAssurance {
     /// its own consent UI.
     ///
     /// Apple: Declared Age Range (iOS, iPadOS, visionOS and macOS 26). It can
-    /// throw "not available" (some regions, and macOS in practice), which is
-    /// reported as `.unavailable`.
+    /// throw "not available" (some regions, and macOS in practice), or never
+    /// answer (the Simulator); both are reported as `.unavailable`
+    /// (`DeclaredAgeRangeRequest`).
     @MainActor
     public static func currentAgeRange(gates: [Int]) async -> Answer {
         let sorted = Array(Set(gates.filter { $0 > 0 })).sorted()
@@ -41,46 +34,15 @@ public enum AgeAssurance {
         let third = sorted.count > 2 ? sorted[2] : nil
         #if canImport(DeclaredAgeRange) && (os(iOS) || os(macOS) || os(visionOS))
         guard #available(iOS 26.0, macOS 26.0, visionOS 26.0, *) else { return .unavailable }
-        do {
-            #if os(macOS)
-            guard let app = NSApp, let window = app.keyWindow ?? app.mainWindow ?? app.windows.first else {
-                return .unavailable
-            }
-            let response = try await AgeRangeService.shared.requestAgeRange(
-                ageGates: first, second, third, in: window
-            )
-            #else
-            guard let presenter = topViewController() else { return .unavailable }
-            let response = try await AgeRangeService.shared.requestAgeRange(
-                ageGates: first, second, third, in: presenter
-            )
-            #endif
-            switch response {
-            case .declinedSharing:
-                return .declined
-            case .sharing(let range):
-                return .range(lowerBound: range.lowerBound, upperBound: range.upperBound)
-            @unknown default:
-                return .unavailable
-            }
-        } catch {
-            return .unavailable
+        switch await DeclaredAgeRangeRequest.ask(first, second, third) {
+        case .declined: return .declined
+        case .sharing(let lowerBound, let upperBound, _): return .range(lowerBound: lowerBound, upperBound: upperBound)
+        case nil: return .unavailable
         }
         #else
         _ = (first, second, third)
         return .unavailable
         #endif
     }
-
-    #if canImport(UIKit) && (os(iOS) || os(visionOS))
-    @MainActor
-    private static func topViewController() -> UIViewController? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-        var controller = window?.rootViewController
-        while let presented = controller?.presentedViewController { controller = presented }
-        return controller
-    }
-    #endif
 }
 #endif

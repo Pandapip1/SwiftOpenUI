@@ -45,8 +45,12 @@ public enum SystemParentalControls {
     ///
     /// Windows: Family Safety needs WinRT bindings the Win32 backend does not
     /// have yet: `.unavailable`.
+    ///
+    /// `usingAgeRange`: whether the platform's age-range signal may be read
+    /// for this (Apple reads parental controls from Declared Age Range).
+    /// malcontent is not an age signal, so Linux reads it either way.
     @MainActor
-    public static func status() async -> Status {
+    public static func status(usingAgeRange: Bool = true) async -> Status {
         #if os(Linux)
         return await Task.detached(priority: .userInitiated) { Malcontent.status() }.value
         #else

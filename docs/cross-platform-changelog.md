@@ -21,6 +21,21 @@ backend.
 
 ---
 
+## 2026-12-16 — Apple/Shared — Age and parental-control queries
+
+- **Shared surface:** `SystemParentalControls.status(usingAgeRange:)` accepts
+  an argument that defaults to `true`. Each Apple age or supervision query
+  starts its own request through the shared Declared Age Range adapter.
+- **Impact:** On supported Apple platforms, passing `false` returns
+  `.unavailable` without requesting an age range. With age queries enabled,
+  a missing presenter, a request error or five seconds without a reply or
+  visible system UI produces an unavailable answer. Linux continues to
+  query malcontent independently of this argument.
+- **Ping:** Apple and Linux parental-control backend maintainers.
+- **Refs:** `Sources/Backend/SwiftUI/DeclaredAgeRangeRequest.swift`,
+  `Sources/Backend/SwiftUI/SystemParentalControls.swift` and
+  `Sources/SwiftOpenUI/Compat/SystemParentalControls.swift`.
+
 ## 2026-10-14 — Linux/Shared — AuthenticationServices and Security compatibility
 
 - **Shared surface:** added Linux modules matching Apple's current
