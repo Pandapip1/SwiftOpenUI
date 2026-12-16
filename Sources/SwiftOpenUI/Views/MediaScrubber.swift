@@ -147,6 +147,7 @@ public struct MediaScrubber: View {
         let atEdge = layout.isAtLiveEdge(shown)
         return HStack {
             Text(layout.leadingLabel(shown))
+                .accessibilityIdentifier("playback-elapsed")
             Spacer()
             if content.isLive, let onJumpToLive {
                 Button(atEdge ? "● LIVE" : "○ \(layout.trailingLabel(shown))", action: onJumpToLive)
@@ -154,6 +155,7 @@ public struct MediaScrubber: View {
                     .accessibilityLabel(atEdge ? "Live" : "Jump to live")
             } else {
                 Text(layout.trailingLabel(shown))
+                    .accessibilityIdentifier("playback-remaining")
             }
         }
         .font(.caption)

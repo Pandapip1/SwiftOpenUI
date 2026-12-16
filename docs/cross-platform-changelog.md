@@ -21,6 +21,17 @@ backend.
 
 ---
 
+## 2026-12-16 — Apple/Shared — Playback time accessibility identifiers
+
+- **Shared surface:** `MediaScrubber` exposes `playback-elapsed` on the
+  leading time label and `playback-remaining` on the trailing time label
+  wherever it is displayed.
+- **Impact:** UI tests on backends that expose view identifiers can find both
+  labels independently of their displayed times.
+- **Ping:** Apple and portable media-control maintainers.
+- **Refs:** `Sources/Backend/SwiftUI/MediaScrubber.swift` and
+  `Sources/SwiftOpenUI/Views/MediaScrubber.swift`.
+
 ## 2026-12-16 — Apple/Shared — Age and parental-control queries
 
 - **Shared surface:** `SystemParentalControls.status(usingAgeRange:)` accepts
