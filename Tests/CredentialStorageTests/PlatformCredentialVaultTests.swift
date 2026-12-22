@@ -122,7 +122,6 @@ final class PlatformCredentialVaultTests: XCTestCase {
         try PlatformCredentialVault(service: "svc", backend: FakeKeychain()).delete(account: "missing")
     }
 
-    #if !os(Linux)
     func testAccountsListsOnlyThisServicesItems() throws {
         let keychain = FakeKeychain()
         let vault = PlatformCredentialVault(service: "svc", backend: keychain)
@@ -133,7 +132,17 @@ final class PlatformCredentialVaultTests: XCTestCase {
 
         XCTAssertEqual(try vault.accounts(), ["a", "b"])
     }
-    #endif
+
+    func testAccountsOmitsProbeMarkersAndIsEmptyWhenNothingIsStored() throws {
+        let keychain = FakeKeychain()
+        let vault = PlatformCredentialVault(service: "svc", backend: keychain)
+        XCTAssertEqual(try vault.accounts(), [])
+
+        try vault.save(SecureBytes(copyingUTF8: "1"), account: "svc.credential-storage-availability-probe.1")
+        try vault.save(SecureBytes(copyingUTF8: "2"), account: "kept")
+
+        XCTAssertEqual(try vault.accounts(), ["kept"])
+    }
 
     // MARK: Real keychain
 
@@ -231,14 +240,12 @@ final class FakeKeychain: KeychainItemBackend {
                 ? errSecItemNotFound : dataProtectionStatus, nil)
         }
         return state.withLock { state in
-            #if !os(Linux)
             if query[kSecMatchLimit] as? String == kSecMatchLimitAll as String {
                 let rows: [[String: Any]] = state.items.keys
                     .filter { matches($0, query, dataProtection: dataProtection, requireAccount: false) }
                     .map { [kSecAttrAccount as String: $0.account] }
-                return rows.isEmpty ? (errSecItemNotFound, nil) : (errSecSuccess, rows as NSArray)
+                return rows.isEmpty ? (errSecItemNotFound, nil) : (errSecSuccess, NSArray(array: rows))
             }
-            #endif
             guard let key = Self.key(query, dataProtection: dataProtection), let value = state.items[key] else {
                 return (errSecItemNotFound, nil)
             }

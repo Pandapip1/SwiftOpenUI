@@ -181,6 +181,7 @@ targets += [
     .target(name: "os", path: "Sources/os"),
     // MXMetricManager, delivering crashes recorded by systemd-coredump.
     .target(name: "MetricKit", path: "Sources/MetricKit"),
+    .testTarget(name: "SecretServiceTests", dependencies: ["CredentialStorage", "Security"], path: "Tests/SecretServiceTests"),
     .testTarget(name: "OSCompatTests", dependencies: ["os", "MetricKit"], path: "Tests/OSCompatTests"),
 ]
 #else

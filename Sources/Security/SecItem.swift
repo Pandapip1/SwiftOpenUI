@@ -29,8 +29,10 @@ public let kSecAttrAccessGroup = "agrp" as CFString
 public let kSecAttrLabel = "labl" as CFString
 public let kSecValueData = "v_Data" as CFString
 public let kSecReturnData = "r_Data" as CFString
+public let kSecReturnAttributes = "r_Attributes" as CFString
 public let kSecMatchLimit = "m_Limit" as CFString
 public let kSecMatchLimitOne = "m_LimitOne" as CFString
+public let kSecMatchLimitAll = "m_LimitAll" as CFString
 public let kSecAttrAccessible = "pdmn" as CFString
 public let kSecAttrAccessibleAfterFirstUnlock = "ak" as CFString
 public let kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly = "akpu" as CFString
@@ -57,6 +59,20 @@ private struct Query {
     }
 }
 
+private struct AttributeFilter {
+    let service: String
+    let account: String?
+    let accessGroup: String?
+
+    init?(_ values: CFDictionary) {
+        guard (values[kSecClass] as? String) == kSecClassGenericPassword,
+              let service = values[kSecAttrService] as? String else { return nil }
+        self.service = service
+        account = values[kSecAttrAccount] as? String
+        accessGroup = values[kSecAttrAccessGroup] as? String
+    }
+}
+
 // Unlike Apple's Security framework, this stand-in exchanges secret values as
 // `SecureBytes`, never `Data`: `kSecValueData` must hold a `SecureBytes`, and
 // `SecItemCopyMatching` returns one. Secret Service stores a base64 string,
@@ -80,10 +96,58 @@ public func SecItemUpdate(_ query: CFDictionary, _ attributesToUpdate: CFDiction
 
 @discardableResult
 public func SecItemCopyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+    if query[kSecReturnAttributes] as? Bool == true {
+        guard query[kSecReturnData] as? Bool != true else { return errSecUnimplemented }
+        return copyAttributes(query, result)
+    }
     guard let item = Query(query) else { return errSecParam }
     guard let secret = lookup(item) else { return errSecItemNotFound }
     result?.pointee = secret
     return errSecSuccess
+}
+
+/// Attributes only: Secret Service search returns each item's attributes and
+/// label without decrypting its secret, and a locked collection is listed
+/// without being unlocked, so no prompt appears. One item is a dictionary,
+/// `kSecMatchLimitAll` an array of them, as on Apple platforms.
+private func copyAttributes(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+    guard let filter = AttributeFilter(query) else { return errSecParam }
+    var error: UnsafeMutablePointer<GError>?
+    let items = swift_openui_secret_list(filter.service, filter.account, filter.accessGroup, &error)
+    if let error {
+        g_error_free(error)
+        return errSecUnimplemented
+    }
+    defer { swift_openui_secret_list_free(items) }
+    var rows: [[String: Any]] = []
+    var node = items
+    while let current = node {
+        rows.append(attributes(of: current.pointee.data.assumingMemoryBound(to: SecretItem.self)))
+        node = current.pointee.next
+    }
+    guard let first = rows.first else { return errSecItemNotFound }
+    if (query[kSecMatchLimit] as? String) == kSecMatchLimitAll {
+        result?.pointee = NSArray(array: rows)
+    } else {
+        result?.pointee = NSDictionary(dictionary: first)
+    }
+    return errSecSuccess
+}
+
+private func attributes(of item: UnsafeMutablePointer<SecretItem>) -> [String: Any] {
+    func text(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
+        guard let pointer else { return nil }
+        defer { g_free(pointer) }
+        return String(cString: pointer)
+    }
+    var row: [String: Any] = [kSecClass: kSecClassGenericPassword]
+    row[kSecAttrService] = text(swift_openui_secret_item_attribute(item, "service"))
+    row[kSecAttrAccount] = text(swift_openui_secret_item_attribute(item, "account"))
+    if let group = text(swift_openui_secret_item_attribute(item, "access-group")), !group.isEmpty {
+        row[kSecAttrAccessGroup] = group
+    }
+    row[kSecAttrLabel] = text(swift_openui_secret_item_label(item))
+    return row
 }
 
 @discardableResult

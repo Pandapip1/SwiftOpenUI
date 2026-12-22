@@ -295,7 +295,6 @@ public struct PlatformCredentialVault: CredentialDataVault {
         }
     }
 
-    #if !os(Linux)
     /// The accounts of every item this vault holds, read from attributes only,
     /// so no secret is decrypted and no keychain ACL prompt is shown. Used to
     /// find items to migrate or remove when the storage mode changes.
@@ -318,7 +317,6 @@ public struct PlatformCredentialVault: CredentialDataVault {
             throw CredentialVaultError(status: status)
         }
     }
-    #endif
 
     private static let probeAccountMarker = "credential-storage-availability-probe"
 
