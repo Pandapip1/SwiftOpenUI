@@ -68,7 +68,7 @@ public enum SystemParentalControls {
 
 /// Reads malcontent's settings through `busctl` (systemd), so no D-Bus
 /// library is linked.
-enum Malcontent {
+nonisolated enum Malcontent {
     #if os(Linux)
     static func status() -> SystemParentalControls.Status {
         let path = "/org/freedesktop/Accounts/User\(getuid())"
@@ -131,7 +131,7 @@ enum Malcontent {
 /// `as_content_rating_attribute_to_csm_age`, which gnome-software and
 /// malcontent rely on): for each category, the age at which content of
 /// intensity none, mild, moderate and intense is appropriate.
-enum OARS {
+nonisolated enum OARS {
     static let intensities = ["none", "mild", "moderate", "intense"]
 
     static let ages: [String: [Int]] = [
