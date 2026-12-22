@@ -141,8 +141,8 @@ public struct EditButton: View {
 #if !canImport(AppKit) && !canImport(UIKit)
 extension URL {
     /// Security-scoped access only exists on Apple sandboxes; elsewhere the URL is directly readable.
-    public func startAccessingSecurityScopedResource() -> Bool { false }
-    public func stopAccessingSecurityScopedResource() {}
+    public nonisolated func startAccessingSecurityScopedResource() -> Bool { false }
+    public nonisolated func stopAccessingSecurityScopedResource() {}
 }
 #endif
 
