@@ -1,0 +1,384 @@
+import Crypto
+import _CryptoExtras
+import Foundation
+
+enum ECPublicKey {
+    case p256(P256.Signing.PublicKey)
+    case p384(P384.Signing.PublicKey)
+    case p521(P521.Signing.PublicKey)
+
+    init?(x963Representation data: Data) {
+        if let key = try? P256.Signing.PublicKey(x963Representation: data) {
+            self = .p256(key)
+        } else if let key = try? P384.Signing.PublicKey(x963Representation: data) {
+            self = .p384(key)
+        } else if let key = try? P521.Signing.PublicKey(x963Representation: data) {
+            self = .p521(key)
+        } else {
+            return nil
+        }
+    }
+
+    var x963Representation: Data {
+        switch self {
+        case let .p256(key): key.x963Representation
+        case let .p384(key): key.x963Representation
+        case let .p521(key): key.x963Representation
+        }
+    }
+
+    func isValid<D: Digest>(_ signature: Data, format: ECSignatureFormat, for digest: D) -> Bool {
+        switch self {
+        case let .p256(key):
+            let parsed: P256.Signing.ECDSASignature?
+            switch format {
+            case .der: parsed = try? P256.Signing.ECDSASignature(derRepresentation: signature)
+            case .raw: parsed = try? P256.Signing.ECDSASignature(rawRepresentation: signature)
+            }
+            return parsed.map { key.isValidSignature($0, for: digest) } ?? false
+        case let .p384(key):
+            let parsed: P384.Signing.ECDSASignature?
+            switch format {
+            case .der: parsed = try? P384.Signing.ECDSASignature(derRepresentation: signature)
+            case .raw: parsed = try? P384.Signing.ECDSASignature(rawRepresentation: signature)
+            }
+            return parsed.map { key.isValidSignature($0, for: digest) } ?? false
+        case let .p521(key):
+            let parsed: P521.Signing.ECDSASignature?
+            switch format {
+            case .der: parsed = try? P521.Signing.ECDSASignature(derRepresentation: signature)
+            case .raw: parsed = try? P521.Signing.ECDSASignature(rawRepresentation: signature)
+            }
+            return parsed.map { key.isValidSignature($0, for: digest) } ?? false
+        }
+    }
+
+    var bitCount: Int {
+        switch self {
+        case .p256: ECCurveSize.p256
+        case .p384: ECCurveSize.p384
+        case .p521: ECCurveSize.p521
+        }
+    }
+
+    var keyAgreementKey: ECKeyAgreementPublicKey? {
+        switch self {
+        case let .p256(key): (try? P256.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p256)
+        case let .p384(key): (try? P384.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p384)
+        case let .p521(key): (try? P521.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p521)
+        }
+    }
+}
+
+enum ECKeyAgreementPublicKey {
+    case p256(P256.KeyAgreement.PublicKey)
+    case p384(P384.KeyAgreement.PublicKey)
+    case p521(P521.KeyAgreement.PublicKey)
+}
+
+enum ECPrivateKey {
+    case p256(P256.Signing.PrivateKey)
+    case p384(P384.Signing.PrivateKey)
+    case p521(P521.Signing.PrivateKey)
+
+    init?(x963Representation data: Data) {
+        if let key = try? P256.Signing.PrivateKey(x963Representation: data) {
+            self = .p256(key)
+        } else if let key = try? P384.Signing.PrivateKey(x963Representation: data) {
+            self = .p384(key)
+        } else if let key = try? P521.Signing.PrivateKey(x963Representation: data) {
+            self = .p521(key)
+        } else {
+            return nil
+        }
+    }
+
+    init?(bitCount: Int) {
+        switch bitCount {
+        case ECCurveSize.p256: self = .p256(P256.Signing.PrivateKey())
+        case ECCurveSize.p384: self = .p384(P384.Signing.PrivateKey())
+        case ECCurveSize.p521: self = .p521(P521.Signing.PrivateKey())
+        default: return nil
+        }
+    }
+
+    var x963Representation: Data {
+        switch self {
+        case let .p256(key): key.x963Representation
+        case let .p384(key): key.x963Representation
+        case let .p521(key): key.x963Representation
+        }
+    }
+
+    var bitCount: Int { publicKey.bitCount }
+
+    var publicKey: ECPublicKey {
+        switch self {
+        case let .p256(key): .p256(key.publicKey)
+        case let .p384(key): .p384(key.publicKey)
+        case let .p521(key): .p521(key.publicKey)
+        }
+    }
+
+    func signature<D: Digest>(for digest: D, format: ECSignatureFormat) throws -> Data {
+        switch self {
+        case let .p256(key):
+            let signature = try key.signature(for: digest)
+            return format == .der ? signature.derRepresentation : signature.rawRepresentation
+        case let .p384(key):
+            let signature = try key.signature(for: digest)
+            return format == .der ? signature.derRepresentation : signature.rawRepresentation
+        case let .p521(key):
+            let signature = try key.signature(for: digest)
+            return format == .der ? signature.derRepresentation : signature.rawRepresentation
+        }
+    }
+
+    func sharedSecret(with peer: ECKeyAgreementPublicKey) throws -> SharedSecret {
+        switch (self, peer) {
+        case let (.p256(key), .p256(peer)):
+            return try P256.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+        case let (.p384(key), .p384(peer)):
+            return try P384.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+        case let (.p521(key), .p521(peer)):
+            return try P521.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+        default:
+            throw CryptoKitError.incorrectParameterSize
+        }
+    }
+}
+
+enum ECCurveSize {
+    static let p256 = 256
+    static let p384 = 384
+    static let p521 = 521
+}
+
+enum ECSignatureFormat {
+    case der, raw
+}
+
+struct PrehashedDigest: Digest {
+    let bytes: [UInt8]
+
+    static var byteCount: Int { 0 }
+
+    init(_ data: Data) {
+        bytes = Array(data)
+    }
+
+    func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R {
+        try bytes.withUnsafeBytes(body)
+    }
+
+    var description: String { "prehashed digest of \(bytes.count) bytes" }
+}
+
+public struct SecKeyKeyExchangeParameter: Hashable, Sendable {
+    public let rawValue: CFString
+
+    public init(rawValue: CFString) {
+        self.rawValue = rawValue
+    }
+
+    public static let requestedSize = SecKeyKeyExchangeParameter(rawValue: "requestedSize")
+    public static let sharedInfo = SecKeyKeyExchangeParameter(rawValue: "sharedInfo")
+}
+
+extension SecKeyAlgorithm {
+    enum ECDSAScheme {
+        case rfc4754
+        case x962(SecKeyAlgorithm.Input, SecKeyAlgorithm.Hash?)
+    }
+
+    enum KeyExchangeScheme {
+        case standard
+        case x963(SecKeyAlgorithm.Hash)
+    }
+
+    var ecdsaScheme: ECDSAScheme? { Self.ecdsaSchemes[self] }
+
+    var keyExchangeScheme: KeyExchangeScheme? { Self.keyExchangeSchemes[self] }
+
+    private static func makeECDSA(_ input: SecKeyAlgorithm.Input, _ hash: SecKeyAlgorithm.Hash?) -> SecKeyAlgorithm {
+        let kind = input == .message ? "message" : "digest"
+        return SecKeyAlgorithm(rawValue: "algid:sign:ECDSA:\(kind)-X962" + (hash.map { ":\($0.name)" } ?? ""))
+    }
+
+    private static func makeKeyExchange(cofactor: Bool, _ hash: SecKeyAlgorithm.Hash?) -> SecKeyAlgorithm {
+        SecKeyAlgorithm(
+            rawValue: "algid:keyexchange:ECDH" + (cofactor ? "C" : "") + (hash.map { ":KDFX963:\($0.name)" } ?? "")
+        )
+    }
+
+    private static let ecdsaSchemes: [SecKeyAlgorithm: ECDSAScheme] = {
+        var schemes: [SecKeyAlgorithm: ECDSAScheme] = [
+            ecdsaSignatureRFC4754: .rfc4754,
+            ecdsaSignatureDigestX962: .x962(.digest, nil),
+        ]
+        for hash in SecKeyAlgorithm.Hash.allCases {
+            schemes[makeECDSA(.digest, hash)] = .x962(.digest, hash)
+            schemes[makeECDSA(.message, hash)] = .x962(.message, hash)
+        }
+        return schemes
+    }()
+
+    private static let keyExchangeSchemes: [SecKeyAlgorithm: KeyExchangeScheme] = {
+        var schemes: [SecKeyAlgorithm: KeyExchangeScheme] = [
+            ecdhKeyExchangeStandard: .standard,
+            ecdhKeyExchangeCofactor: .standard,
+        ]
+        for hash in SecKeyAlgorithm.Hash.allCases {
+            schemes[makeKeyExchange(cofactor: false, hash)] = .x963(hash)
+            schemes[makeKeyExchange(cofactor: true, hash)] = .x963(hash)
+        }
+        return schemes
+    }()
+
+    public static let ecdsaSignatureRFC4754 = SecKeyAlgorithm(rawValue: "algid:sign:ECDSA:RFC4754")
+    public static let ecdsaSignatureDigestX962 = makeECDSA(.digest, nil)
+    public static let ecdsaSignatureDigestX962SHA1 = makeECDSA(.digest, .sha1)
+    public static let ecdsaSignatureDigestX962SHA224 = makeECDSA(.digest, .sha224)
+    public static let ecdsaSignatureDigestX962SHA256 = makeECDSA(.digest, .sha256)
+    public static let ecdsaSignatureDigestX962SHA384 = makeECDSA(.digest, .sha384)
+    public static let ecdsaSignatureDigestX962SHA512 = makeECDSA(.digest, .sha512)
+    public static let ecdsaSignatureMessageX962SHA1 = makeECDSA(.message, .sha1)
+    public static let ecdsaSignatureMessageX962SHA224 = makeECDSA(.message, .sha224)
+    public static let ecdsaSignatureMessageX962SHA256 = makeECDSA(.message, .sha256)
+    public static let ecdsaSignatureMessageX962SHA384 = makeECDSA(.message, .sha384)
+    public static let ecdsaSignatureMessageX962SHA512 = makeECDSA(.message, .sha512)
+
+    public static let ecdhKeyExchangeStandard = SecKeyAlgorithm(rawValue: "algid:keyexchange:ECDH")
+    public static let ecdhKeyExchangeCofactor = SecKeyAlgorithm(rawValue: "algid:keyexchange:ECDHC")
+    public static let ecdhKeyExchangeStandardX963SHA1 = makeKeyExchange(cofactor: false, .sha1)
+    public static let ecdhKeyExchangeStandardX963SHA224 = makeKeyExchange(cofactor: false, .sha224)
+    public static let ecdhKeyExchangeStandardX963SHA256 = makeKeyExchange(cofactor: false, .sha256)
+    public static let ecdhKeyExchangeStandardX963SHA384 = makeKeyExchange(cofactor: false, .sha384)
+    public static let ecdhKeyExchangeStandardX963SHA512 = makeKeyExchange(cofactor: false, .sha512)
+    public static let ecdhKeyExchangeCofactorX963SHA1 = makeKeyExchange(cofactor: true, .sha1)
+    public static let ecdhKeyExchangeCofactorX963SHA224 = makeKeyExchange(cofactor: true, .sha224)
+    public static let ecdhKeyExchangeCofactorX963SHA256 = makeKeyExchange(cofactor: true, .sha256)
+    public static let ecdhKeyExchangeCofactorX963SHA384 = makeKeyExchange(cofactor: true, .sha384)
+    public static let ecdhKeyExchangeCofactorX963SHA512 = makeKeyExchange(cofactor: true, .sha512)
+}
+
+func ecKey(
+    _ keyData: CFData, _ attributes: CFDictionary, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> SecKey? {
+    let key: SecKey?
+    switch attributes[kSecAttrKeyClass] as? String {
+    case kSecAttrKeyClassPublic: key = ECPublicKey(x963Representation: keyData).map { SecKey(.ecPublicKey($0)) }
+    case kSecAttrKeyClassPrivate: key = ECPrivateKey(x963Representation: keyData).map { SecKey(.ecPrivateKey($0)) }
+    default: key = nil
+    }
+    if key == nil { report(errSecParam, to: error) }
+    return key
+}
+
+func ecRandomKey(
+    _ parameters: CFDictionary, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> SecKey? {
+    guard let bits = parameters[kSecAttrKeySizeInBits] as? Int, let key = ECPrivateKey(bitCount: bits) else {
+        report(errSecParam, to: error)
+        return nil
+    }
+    return SecKey(.ecPrivateKey(key))
+}
+
+private func digest(
+    _ scheme: SecKeyAlgorithm.ECDSAScheme, _ data: Data
+) -> PrehashedDigest {
+    switch scheme {
+    case .rfc4754, .x962(.digest, _): PrehashedDigest(data)
+    case let .x962(.message, hash?):
+        switch hash {
+        case .sha1: PrehashedDigest(Data(Insecure.SHA1.hash(data: data)))
+        case .sha224: PrehashedDigest(Data(SHA224.hash(data: data)))
+        case .sha256: PrehashedDigest(Data(SHA256.hash(data: data)))
+        case .sha384: PrehashedDigest(Data(SHA384.hash(data: data)))
+        case .sha512: PrehashedDigest(Data(SHA512.hash(data: data)))
+        }
+    case .x962(.message, nil): PrehashedDigest(data)
+    }
+}
+
+private func format(_ scheme: SecKeyAlgorithm.ECDSAScheme) -> ECSignatureFormat {
+    switch scheme {
+    case .rfc4754: .raw
+    case .x962: .der
+    }
+}
+
+func ecCreateSignature(
+    _ key: SecKey, _ scheme: SecKeyAlgorithm.ECDSAScheme, _ data: CFData,
+    _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> CFData? {
+    guard case let .ecPrivateKey(privateKey) = key.material,
+          let signature = try? privateKey.signature(for: digest(scheme, data), format: format(scheme)) else {
+        report(errSecParam, to: error)
+        return nil
+    }
+    return signature
+}
+
+func ecVerifySignature(
+    _ key: SecKey, _ scheme: SecKeyAlgorithm.ECDSAScheme, _ data: CFData, _ signature: CFData,
+    _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> Bool {
+    let verified: Bool
+    switch key.material {
+    case let .ecPublicKey(publicKey):
+        verified = publicKey.isValid(signature, format: format(scheme), for: digest(scheme, data))
+    case .ecPrivateKey, .publicKey, .privateKey:
+        verified = false
+    }
+    if !verified { report(errSecVerifyFailed, to: error) }
+    return verified
+}
+
+public func SecKeyCopyKeyExchangeResult(
+    _ privateKey: SecKey, _ algorithm: SecKeyAlgorithm, _ publicKey: SecKey, _ parameters: CFDictionary,
+    _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> CFData? {
+    guard let scheme = algorithm.keyExchangeScheme,
+          case let .ecPrivateKey(own) = privateKey.material,
+          let peerKey = publicKey.ecPublicKey,
+          let peer = peerKey.keyAgreementKey else {
+        report(errSecParam, to: error)
+        return nil
+    }
+    guard own.bitCount == peerKey.bitCount, let secret = try? own.sharedSecret(with: peer) else {
+        report(errSecDecode, to: error)
+        return nil
+    }
+    switch scheme {
+    case .standard:
+        return secret.withUnsafeBytes { Data($0) }
+    case let .x963(hash):
+        let requestedSize = parameters[SecKeyKeyExchangeParameter.requestedSize.rawValue] as? Int
+        let sharedInfo = parameters[SecKeyKeyExchangeParameter.sharedInfo.rawValue] as? Data ?? Data()
+        guard let requestedSize, requestedSize > 0 else {
+            report(errSecParam, to: error)
+            return nil
+        }
+        let derived: SymmetricKey
+        switch hash {
+        case .sha1: derived = secret.x963DerivedSymmetricKey(using: Insecure.SHA1.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
+        case .sha224: derived = secret.x963DerivedSymmetricKey(using: SHA224.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
+        case .sha256: derived = secret.x963DerivedSymmetricKey(using: SHA256.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
+        case .sha384: derived = secret.x963DerivedSymmetricKey(using: SHA384.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
+        case .sha512: derived = secret.x963DerivedSymmetricKey(using: SHA512.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
+        }
+        return derived.withUnsafeBytes { Data($0) }
+    }
+}
+
+private extension SecKey {
+    var ecPublicKey: ECPublicKey? {
+        switch material {
+        case let .ecPublicKey(key): key
+        case let .ecPrivateKey(key): key.publicKey
+        case .publicKey, .privateKey: nil
+        }
+    }
+}

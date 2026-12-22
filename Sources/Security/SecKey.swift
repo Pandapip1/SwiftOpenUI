@@ -25,6 +25,8 @@ public let errSecVerifyFailed: OSStatus = -67808
 
 public let kSecAttrKeyType = "type" as CFString
 public let kSecAttrKeyTypeRSA = "42" as CFString
+public let kSecAttrKeyTypeECSECPrimeRandom = "73" as CFString
+public let kSecAttrKeyTypeEC = kSecAttrKeyTypeECSECPrimeRandom
 public let kSecAttrKeyClass = "kcls" as CFString
 public let kSecAttrKeyClassPublic = "0" as CFString
 public let kSecAttrKeyClassPrivate = "1" as CFString
@@ -37,7 +39,7 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         self.rawValue = rawValue
     }
 
-    fileprivate enum Hash: CaseIterable {
+    enum Hash: CaseIterable {
         case sha1, sha224, sha256, sha384, sha512
 
         var name: String {
@@ -74,7 +76,7 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         case pkcs1v15, pss
     }
 
-    fileprivate enum Input {
+    enum Input {
         case message, digest
     }
 
@@ -185,26 +187,21 @@ public enum SecKeyOperationType: Int, Sendable {
 }
 
 public final class SecKey: @unchecked Sendable {
-    fileprivate enum Material {
+    enum Material {
         case publicKey(_RSA.Signing.PublicKey)
         case privateKey(_RSA.Signing.PrivateKey)
+        case ecPublicKey(ECPublicKey)
+        case ecPrivateKey(ECPrivateKey)
     }
 
-    fileprivate let material: Material
+    let material: Material
 
-    fileprivate init(_ material: Material) {
+    init(_ material: Material) {
         self.material = material
-    }
-
-    fileprivate var publicKey: _RSA.Signing.PublicKey {
-        switch material {
-        case let .publicKey(key): key
-        case let .privateKey(key): key.publicKey
-        }
     }
 }
 
-private func report(_ status: OSStatus, to error: UnsafeMutablePointer<Unmanaged<CFError>?>?) {
+func report(_ status: OSStatus, to error: UnsafeMutablePointer<Unmanaged<CFError>?>?) {
     error?.pointee = Unmanaged.passRetained(CFError(domain: kCFErrorDomainOSStatus, code: Int(status)))
 }
 
@@ -269,6 +266,9 @@ private enum DER {
 public func SecKeyCreateWithData(
     _ keyData: CFData, _ attributes: CFDictionary, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> SecKey? {
+    if (attributes[kSecAttrKeyType] as? String) == kSecAttrKeyTypeECSECPrimeRandom {
+        return ecKey(keyData, attributes, error)
+    }
     guard (attributes[kSecAttrKeyType] as? String) == kSecAttrKeyTypeRSA,
           let keyClass = attributes[kSecAttrKeyClass] as? String,
           let element = DER.firstElement(of: keyData) else {
@@ -293,6 +293,9 @@ public func SecKeyCreateWithData(
 public func SecKeyCreateRandomKey(
     _ parameters: CFDictionary, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> SecKey? {
+    if (parameters[kSecAttrKeyType] as? String) == kSecAttrKeyTypeECSECPrimeRandom {
+        return ecRandomKey(parameters, error)
+    }
     guard (parameters[kSecAttrKeyType] as? String) == kSecAttrKeyTypeRSA,
           let bits = parameters[kSecAttrKeySizeInBits] as? Int,
           bits > 0, bits % UInt8.bitWidth == 0,
@@ -304,7 +307,12 @@ public func SecKeyCreateRandomKey(
 }
 
 public func SecKeyCopyPublicKey(_ key: SecKey) -> SecKey? {
-    SecKey(.publicKey(key.publicKey))
+    switch key.material {
+    case let .publicKey(key): SecKey(.publicKey(key))
+    case let .privateKey(key): SecKey(.publicKey(key.publicKey))
+    case let .ecPublicKey(key): SecKey(.ecPublicKey(key))
+    case let .ecPrivateKey(key): SecKey(.ecPublicKey(key.publicKey))
+    }
 }
 
 public func SecKeyCopyExternalRepresentation(
@@ -313,6 +321,8 @@ public func SecKeyCopyExternalRepresentation(
     switch key.material {
     case let .publicKey(key): key.pkcs1DERRepresentation
     case let .privateKey(key): key.derRepresentation
+    case let .ecPublicKey(key): key.x963Representation
+    case let .ecPrivateKey(key): key.x963Representation
     }
 }
 
@@ -322,6 +332,10 @@ public func SecKeyIsAlgorithmSupported(_ key: SecKey, _ operation: SecKeyOperati
         return algorithm.signatureScheme != nil
     case (.encrypt, .publicKey), (.decrypt, .privateKey), (.decrypt, .publicKey):
         return algorithm.encryptionScheme != nil
+    case (.sign, .ecPrivateKey), (.verify, .ecPublicKey), (.verify, .ecPrivateKey):
+        return algorithm.ecdsaScheme != nil
+    case (.keyExchange, .ecPrivateKey):
+        return algorithm.keyExchangeScheme != nil
     default:
         return false
     }
@@ -423,6 +437,7 @@ public func SecKeyCreateSignature(
     _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ dataToSign: CFData,
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> CFData? {
+    if let ecdsa = algorithm.ecdsaScheme { return ecCreateSignature(key, ecdsa, dataToSign, error) }
     guard let scheme = scheme(algorithm, error: error) else { return nil }
     guard case let .privateKey(privateKey) = key.material,
           let signature = try? Operation.sign(scheme, dataToSign, key: privateKey) else {
@@ -436,10 +451,11 @@ public func SecKeyVerifySignature(
     _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ signedData: CFData, _ signature: CFData,
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> Bool {
+    if let ecdsa = algorithm.ecdsaScheme { return ecVerifySignature(key, ecdsa, signedData, signature, error) }
     guard let scheme = scheme(algorithm, error: error) else { return false }
     let verified: Bool
     switch key.material {
-    case .privateKey:
+    case .privateKey, .ecPublicKey, .ecPrivateKey:
         verified = false
     case let .publicKey(publicKey):
         verified = Operation.isValid(
@@ -448,10 +464,6 @@ public func SecKeyVerifySignature(
     }
     if !verified { report(errSecVerifyFailed, to: error) }
     return verified
-}
-
-private extension SecKey {
-    var modulusByteCount: Int { publicKey.keySizeInBits / UInt8.bitWidth }
 }
 
 private func rsaEncryptionPadding(_ padding: SecKeyAlgorithm.EncryptionPadding) -> _RSA.Encryption.Padding {
@@ -476,7 +488,7 @@ public func SecKeyCreateEncryptedData(
     guard let padding = algorithm.encryptionScheme, case let .publicKey(publicKey) = key.material,
           let encryptionKey = try? _RSA.Encryption.PublicKey(unsafeDERRepresentation: publicKey.derRepresentation),
           let ciphertext = try? encryptionKey.encrypt(
-              padding == .raw ? Operation.leftPadded(plaintext, to: key.modulusByteCount) : plaintext,
+              padding == .raw ? Operation.leftPadded(plaintext, to: publicKey.keySizeInBits / UInt8.bitWidth) : plaintext,
               padding: rsaEncryptionPadding(padding)
           ) else {
         report(errSecParam, to: error)
