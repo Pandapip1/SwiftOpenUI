@@ -413,4 +413,92 @@ final class SecKeyTests: XCTestCase {
         XCTAssertEqual(SecKeyAlgorithm.rsaSignatureRaw.rawValue as String, "algid:sign:RSA:raw")
         XCTAssertEqual(SecKeyAlgorithm.rsaSignatureDigestPKCS1v15Raw.rawValue as String, "algid:sign:RSA:digest-PKCS1v15")
     }
+
+    private struct EncryptionCase {
+        let name: String
+        let algorithm: SecKeyAlgorithm
+        let largestPlaintextByteCount: Int
+    }
+
+    private static let modulusByteCount = 256
+
+    private static let encryptionCases = [
+        EncryptionCase(name: "raw", algorithm: .rsaEncryptionRaw, largestPlaintextByteCount: modulusByteCount),
+        EncryptionCase(name: "pkcs1", algorithm: .rsaEncryptionPKCS1, largestPlaintextByteCount: modulusByteCount - 11),
+        EncryptionCase(name: "oaep1", algorithm: .rsaEncryptionOAEPSHA1, largestPlaintextByteCount: modulusByteCount - 2 * 20 - 2),
+        EncryptionCase(name: "oaep224", algorithm: .rsaEncryptionOAEPSHA224, largestPlaintextByteCount: modulusByteCount - 2 * 28 - 2),
+        EncryptionCase(name: "oaep256", algorithm: .rsaEncryptionOAEPSHA256, largestPlaintextByteCount: modulusByteCount - 2 * 32 - 2),
+        EncryptionCase(name: "oaep384", algorithm: .rsaEncryptionOAEPSHA384, largestPlaintextByteCount: modulusByteCount - 2 * 48 - 2),
+        EncryptionCase(name: "oaep512", algorithm: .rsaEncryptionOAEPSHA512, largestPlaintextByteCount: modulusByteCount - 2 * 64 - 2),
+    ]
+
+    private static let encryptedMessage = Data("hello apple".utf8)
+
+    func testEncryptionDecryptsCiphertextsFromSecurityFramework() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        for encryption in Self.encryptionCases {
+            let ciphertext = try fixture("key-a.encryption-\(encryption.name).ciphertext")
+            let expected = encryption.name == "raw"
+                ? Data(count: Self.modulusByteCount - Self.encryptedMessage.count) + Self.encryptedMessage
+                : Self.encryptedMessage
+            XCTAssertEqual(SecKeyCreateDecryptedData(key, encryption.algorithm, ciphertext as CFData, &error) as Data?,
+                           expected, encryption.name)
+        }
+    }
+
+    func testEncryptionRoundTripsAndOAEPIsRandomised() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        for encryption in Self.encryptionCases {
+            let first = try XCTUnwrap(SecKeyCreateEncryptedData(publicKey, encryption.algorithm, Self.encryptedMessage as CFData, &error) as Data?)
+            let second = try XCTUnwrap(SecKeyCreateEncryptedData(publicKey, encryption.algorithm, Self.encryptedMessage as CFData, &error) as Data?)
+            XCTAssertEqual(first.count, Self.modulusByteCount, encryption.name)
+            XCTAssertEqual(first == second, encryption.name == "raw", encryption.name)
+            let decrypted = try XCTUnwrap(SecKeyCreateDecryptedData(key, encryption.algorithm, first as CFData, &error) as Data?)
+            XCTAssertEqual(decrypted.suffix(Self.encryptedMessage.count), Self.encryptedMessage, encryption.name)
+        }
+    }
+
+    func testEncryptionAcceptsExactlyTheLargestPlaintext() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        for encryption in Self.encryptionCases {
+            let fitting = Data(repeating: 0x03, count: encryption.largestPlaintextByteCount)
+            XCTAssertNotNil(SecKeyCreateEncryptedData(publicKey, encryption.algorithm, fitting as CFData, &error), encryption.name)
+            error = nil
+            XCTAssertNil(SecKeyCreateEncryptedData(publicKey, encryption.algorithm, (fitting + Data([0x03])) as CFData, &error), encryption.name)
+            XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam), encryption.name)
+            error = nil
+        }
+    }
+
+    func testDecryptionRejectsWrongAlgorithmsAndMalformedCiphertexts() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let oaep256 = try fixture("key-a.encryption-oaep256.ciphertext")
+        for rejected in [oaep256, Data(oaep256.dropLast()), Data(repeating: 0x01, count: Self.modulusByteCount)] {
+            error = nil
+            XCTAssertNil(SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA1, rejected as CFData, &error))
+            XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam))
+        }
+    }
+
+    func testEncryptionKeysFollowKeyClass() throws {
+        var error: Unmanaged<CFError>?
+        let privateKey = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(privateKey))
+        let ciphertext = try fixture("key-a.encryption-oaep256.ciphertext")
+        XCTAssertNil(SecKeyCreateDecryptedData(publicKey, .rsaEncryptionOAEPSHA256, ciphertext as CFData, &error))
+        XCTAssertNil(SecKeyCreateEncryptedData(privateKey, .rsaEncryptionOAEPSHA256, Self.encryptedMessage as CFData, &error))
+        for encryption in Self.encryptionCases {
+            XCTAssertTrue(SecKeyIsAlgorithmSupported(publicKey, .encrypt, encryption.algorithm), encryption.name)
+            XCTAssertTrue(SecKeyIsAlgorithmSupported(privateKey, .decrypt, encryption.algorithm), encryption.name)
+            XCTAssertFalse(SecKeyIsAlgorithmSupported(privateKey, .encrypt, encryption.algorithm), encryption.name)
+            XCTAssertFalse(SecKeyIsAlgorithmSupported(publicKey, .sign, encryption.algorithm), encryption.name)
+        }
+        XCTAssertNil(SecKeyCreateEncryptedData(publicKey, .rsaSignatureRaw, Self.encryptedMessage as CFData, &error))
+    }
 }

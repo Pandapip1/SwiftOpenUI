@@ -78,14 +78,18 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         case message, digest
     }
 
-    fileprivate enum Scheme {
+    fileprivate enum SignatureScheme {
         case hashed(Input, Padding, Hash)
         case pkcs1v15Digest
         case raw
     }
 
-    fileprivate var scheme: Scheme? {
-        Self.schemes[self]
+    fileprivate var signatureScheme: SignatureScheme? {
+        Self.signatureSchemes[self]
+    }
+
+    fileprivate var encryptionScheme: EncryptionPadding? {
+        Self.encryptionSchemes[self]
     }
 
     private static func make(_ input: Input, _ padding: Padding, _ hash: Hash) -> SecKeyAlgorithm {
@@ -100,8 +104,8 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         }
     }
 
-    private static let schemes: [SecKeyAlgorithm: Scheme] = {
-        var schemes: [SecKeyAlgorithm: Scheme] = [
+    private static let signatureSchemes: [SecKeyAlgorithm: SignatureScheme] = {
+        var schemes: [SecKeyAlgorithm: SignatureScheme] = [
             rsaSignatureRaw: .raw,
             rsaSignatureDigestPKCS1v15Raw: .pkcs1v15Digest,
         ]
@@ -114,6 +118,38 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         }
         return schemes
     }()
+
+    fileprivate enum EncryptionPadding: Equatable {
+        case raw, pkcs1v15
+        case oaep(Hash)
+    }
+
+    private static func makeEncryption(_ padding: EncryptionPadding) -> SecKeyAlgorithm {
+        switch padding {
+        case .raw: SecKeyAlgorithm(rawValue: "algid:encrypt:RSA:raw")
+        case .pkcs1v15: SecKeyAlgorithm(rawValue: "algid:encrypt:RSA:PKCS1")
+        case let .oaep(hash): SecKeyAlgorithm(rawValue: "algid:encrypt:RSA:OAEP:\(hash.name)")
+        }
+    }
+
+    private static let encryptionSchemes: [SecKeyAlgorithm: EncryptionPadding] = {
+        var schemes: [SecKeyAlgorithm: EncryptionPadding] = [
+            rsaEncryptionRaw: .raw,
+            rsaEncryptionPKCS1: .pkcs1v15,
+        ]
+        for hash in Hash.allCases {
+            schemes[makeEncryption(.oaep(hash))] = .oaep(hash)
+        }
+        return schemes
+    }()
+
+    public static let rsaEncryptionRaw = makeEncryption(.raw)
+    public static let rsaEncryptionPKCS1 = makeEncryption(.pkcs1v15)
+    public static let rsaEncryptionOAEPSHA1 = makeEncryption(.oaep(.sha1))
+    public static let rsaEncryptionOAEPSHA224 = makeEncryption(.oaep(.sha224))
+    public static let rsaEncryptionOAEPSHA256 = makeEncryption(.oaep(.sha256))
+    public static let rsaEncryptionOAEPSHA384 = makeEncryption(.oaep(.sha384))
+    public static let rsaEncryptionOAEPSHA512 = makeEncryption(.oaep(.sha512))
 
     public static let rsaSignatureRaw = SecKeyAlgorithm(rawValue: "algid:sign:RSA:raw")
     public static let rsaSignatureDigestPKCS1v15Raw = SecKeyAlgorithm(rawValue: "algid:sign:RSA:digest-PKCS1v15")
@@ -174,8 +210,8 @@ private func report(_ status: OSStatus, to error: UnsafeMutablePointer<Unmanaged
 
 private func scheme(
     _ algorithm: SecKeyAlgorithm, error: UnsafeMutablePointer<Unmanaged<CFError>?>?
-) -> SecKeyAlgorithm.Scheme? {
-    guard let scheme = algorithm.scheme else {
+) -> SecKeyAlgorithm.SignatureScheme? {
+    guard let scheme = algorithm.signatureScheme else {
         report(errSecUnimplemented, to: error)
         return nil
     }
@@ -281,10 +317,13 @@ public func SecKeyCopyExternalRepresentation(
 }
 
 public func SecKeyIsAlgorithmSupported(_ key: SecKey, _ operation: SecKeyOperationType, _ algorithm: SecKeyAlgorithm) -> Bool {
-    guard algorithm.scheme != nil else { return false }
     switch (operation, key.material) {
-    case (.sign, .privateKey), (.verify, .publicKey), (.verify, .privateKey): return true
-    default: return false
+    case (.sign, .privateKey), (.verify, .publicKey), (.verify, .privateKey):
+        return algorithm.signatureScheme != nil
+    case (.encrypt, .publicKey), (.decrypt, .privateKey), (.decrypt, .publicKey):
+        return algorithm.encryptionScheme != nil
+    default:
+        return false
     }
 }
 
@@ -323,7 +362,7 @@ private enum Operation {
     }
 
     static func sign(
-        _ scheme: SecKeyAlgorithm.Scheme, _ data: Data, key: _RSA.Signing.PrivateKey
+        _ scheme: SecKeyAlgorithm.SignatureScheme, _ data: Data, key: _RSA.Signing.PrivateKey
     ) throws -> _RSA.Signing.RSASignature {
         let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
         switch scheme {
@@ -344,7 +383,7 @@ private enum Operation {
     }
 
     static func isValid(
-        _ scheme: SecKeyAlgorithm.Scheme, _ data: Data, signature: _RSA.Signing.RSASignature,
+        _ scheme: SecKeyAlgorithm.SignatureScheme, _ data: Data, signature: _RSA.Signing.RSASignature,
         key: _RSA.Signing.PublicKey
     ) -> Bool {
         let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
@@ -409,4 +448,52 @@ public func SecKeyVerifySignature(
     }
     if !verified { report(errSecVerifyFailed, to: error) }
     return verified
+}
+
+private extension SecKey {
+    var modulusByteCount: Int { publicKey.keySizeInBits / UInt8.bitWidth }
+}
+
+private func rsaEncryptionPadding(_ padding: SecKeyAlgorithm.EncryptionPadding) -> _RSA.Encryption.Padding {
+    switch padding {
+    case .raw: ._WEAK_AND_INSECURE_NO_PADDING
+    case .pkcs1v15: ._WEAK_AND_INSECURE_PKCS_V1_5
+    case let .oaep(hash):
+        switch hash {
+        case .sha1: .PKCS1_OAEP
+        case .sha224: .PKCS1_OAEP_SHA224
+        case .sha256: .PKCS1_OAEP_SHA256
+        case .sha384: .PKCS1_OAEP_SHA384
+        case .sha512: .PKCS1_OAEP_SHA512
+        }
+    }
+}
+
+public func SecKeyCreateEncryptedData(
+    _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ plaintext: CFData,
+    _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> CFData? {
+    guard let padding = algorithm.encryptionScheme, case let .publicKey(publicKey) = key.material,
+          let encryptionKey = try? _RSA.Encryption.PublicKey(unsafeDERRepresentation: publicKey.derRepresentation),
+          let ciphertext = try? encryptionKey.encrypt(
+              padding == .raw ? Operation.leftPadded(plaintext, to: key.modulusByteCount) : plaintext,
+              padding: rsaEncryptionPadding(padding)
+          ) else {
+        report(errSecParam, to: error)
+        return nil
+    }
+    return ciphertext
+}
+
+public func SecKeyCreateDecryptedData(
+    _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ ciphertext: CFData,
+    _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
+) -> CFData? {
+    guard let padding = algorithm.encryptionScheme, case let .privateKey(privateKey) = key.material,
+          let decryptionKey = try? _RSA.Encryption.PrivateKey(unsafeDERRepresentation: privateKey.derRepresentation),
+          let plaintext = try? decryptionKey.decrypt(ciphertext, padding: rsaEncryptionPadding(padding)) else {
+        report(errSecParam, to: error)
+        return nil
+    }
+    return plaintext
 }
