@@ -640,7 +640,7 @@ let deps: [Package.Dependency] = [
 ]
 #elseif os(Linux)
 let deps: [Package.Dependency] = [
-    .package(url: "https://github.com/Pandapip1/swift-crypto.git", branch: "work/pandapipbot/rsa-prehashed"),
+    .package(url: "https://github.com/Pandapip1/swift-crypto.git", branch: "work/pandapipbot/securitykey"),
 ]
 #else
 let deps: [Package.Dependency] = []
