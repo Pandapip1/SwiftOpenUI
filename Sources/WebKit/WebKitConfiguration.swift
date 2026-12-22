@@ -1,3 +1,4 @@
+import CWebKitGTK
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -22,7 +23,16 @@ public final class WKWebsiteDataStore: @unchecked Sendable {
     public let isPersistent: Bool
     public var identifier: UUID? { nil }
 
-    private init(isPersistent: Bool) { self.isPersistent = isPersistent }
+    let networkSession: OpaquePointer
+
+    private init(isPersistent: Bool) {
+        self.isPersistent = isPersistent
+        networkSession = isPersistent
+            ? OpaquePointer(g_object_ref(gpointer(webkit_network_session_get_default())))
+            : webkit_network_session_new_ephemeral()
+    }
+
+    isolated deinit { g_object_unref(gpointer(networkSession)) }
     public static func `default`() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: true) }
     public static func nonPersistent() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: false) }
 }
@@ -46,10 +56,83 @@ public final class WKUserScript: @unchecked Sendable {
 
 public final class WKUserContentController: @unchecked Sendable {
     private(set) var scripts: [WKUserScript] = []
-    public init() {}
-    public func addUserScript(_ userScript: WKUserScript) { scripts.append(userScript) }
-    public func removeAllUserScripts() { scripts.removeAll() }
+    let manager: OpaquePointer = webkit_user_content_manager_new()
+    private var handlers: [String: ScriptMessageHandlerRegistration] = [:]
+    private var contentRuleLists: [WKContentRuleList] = []
 
+    public init() {}
+
+    isolated deinit {
+        for name in Array(handlers.keys) { removeScriptMessageHandler(forName: name) }
+        g_object_unref(gpointer(manager))
+    }
+
+    public func addUserScript(_ userScript: WKUserScript) {
+        scripts.append(userScript)
+        let time: WebKitUserScriptInjectionTime = userScript.injectionTime == .atDocumentStart
+            ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END
+        swift_openui_wk_manager_add_script(manager, userScript.source, time, userScript.isForMainFrameOnly ? 1 : 0)
+    }
+
+    public func removeAllUserScripts() {
+        scripts.removeAll()
+        webkit_user_content_manager_remove_all_scripts(manager)
+    }
+
+    public func add(_ scriptMessageHandler: any WKScriptMessageHandler, name: String) {
+        precondition(handlers[name] == nil, "Attempt to add script message handler with name '\(name)' when one already exists.")
+        precondition(webkit_user_content_manager_register_script_message_handler(manager, name, nil) != 0,
+                     "WebKitGTK refused script message handler '\(name)'.")
+        let registration = ScriptMessageHandlerRegistration(handler: scriptMessageHandler, name: name, controller: self)
+        registration.signal = swift_openui_wk_on_script_message(manager, name, { _, value, context in
+            guard let context else { return }
+            let registration = Unmanaged<ScriptMessageHandlerRegistration>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { registration.deliver(JavaScriptValue(value)) }
+        }, Unmanaged.passUnretained(registration).toOpaque())
+        handlers[name] = registration
+    }
+
+    public func removeScriptMessageHandler(forName name: String) {
+        guard let registration = handlers.removeValue(forKey: name) else { return }
+        g_signal_handler_disconnect(gpointer(manager), registration.signal)
+        webkit_user_content_manager_unregister_script_message_handler(manager, name, nil)
+    }
+
+    public func removeAllScriptMessageHandlers() {
+        for name in Array(handlers.keys) { removeScriptMessageHandler(forName: name) }
+    }
+
+    public func add(_ contentRuleList: WKContentRuleList) {
+        contentRuleLists.append(contentRuleList)
+        webkit_user_content_manager_add_filter(manager, contentRuleList.filter)
+    }
+
+    public func remove(_ contentRuleList: WKContentRuleList) {
+        contentRuleLists.removeAll { $0 === contentRuleList }
+        webkit_user_content_manager_remove_filter(manager, contentRuleList.filter)
+    }
+
+    public func removeAllContentRuleLists() {
+        contentRuleLists.removeAll()
+        webkit_user_content_manager_remove_all_filters(manager)
+    }
+}
+
+final class ScriptMessageHandlerRegistration {
+    let handler: any WKScriptMessageHandler
+    let name: String
+    unowned let controller: WKUserContentController
+    var signal: gulong = 0
+
+    init(handler: any WKScriptMessageHandler, name: String, controller: WKUserContentController) {
+        self.handler = handler
+        self.name = name
+        self.controller = controller
+    }
+
+    func deliver(_ value: JavaScriptValue) {
+        handler.userContentController(controller, didReceive: WKScriptMessage(body: value.object, name: name))
+    }
 }
 
 public final class WKContentWorld: @unchecked Sendable {
