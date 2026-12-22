@@ -202,7 +202,7 @@ open class WKWebView {
     public func stopLoading() { webkit_web_view_stop_loading(view) }
 
     public func callAsyncJavaScript(_ functionBody: String, arguments: [String: Any] = [:],
-                                    contentWorld: WKContentWorld) async throws -> Any? {
+                                    contentWorld: WKContentWorld) async throws -> sending Any? {
         let names = arguments.keys.sorted()
         let values = try names.map { name -> String in
             let data = try JSONSerialization.data(withJSONObject: [arguments[name] ?? NSNull()])
@@ -386,7 +386,7 @@ nonisolated private final class AsyncCall: @unchecked Sendable {
         self.continuation = continuation
     }
 
-    func finish(_ value: JavaScriptValue, exception: String?) {
+    func finish(_ value: sending JavaScriptValue, exception: String?) {
         if let exception {
             return continuation.resume(throwing: WKError(.javaScriptExceptionOccurred, userInfo: [
                 NSLocalizedFailureReasonErrorKey: exception, WKJavaScriptExceptionMessageErrorKey: exception,
