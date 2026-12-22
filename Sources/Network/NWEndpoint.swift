@@ -17,6 +17,8 @@ public enum NWEndpoint: Hashable, Sendable, CustomDebugStringConvertible {
     public struct Port: Hashable, Sendable, RawRepresentable, ExpressibleByIntegerLiteral, CustomDebugStringConvertible {
         public let rawValue: UInt16
 
+        public static let any = Port(integerLiteral: 0)
+
         public init?(rawValue: UInt16) { self.rawValue = rawValue }
         public init(integerLiteral value: UInt16) { rawValue = value }
 
