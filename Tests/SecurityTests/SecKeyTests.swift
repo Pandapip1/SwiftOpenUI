@@ -665,4 +665,34 @@ final class SecKeyTests: XCTestCase {
         XCTAssertNil(SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15SHA256, Data(repeating: 0x01, count: tooLongByteCount) as CFData, &error))
         XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam))
     }
+
+    private func recoveredBlock(_ signature: Data, publicKey: SecKey) throws -> Data {
+        var error: Unmanaged<CFError>?
+        return try XCTUnwrap(SecKeyCreateEncryptedData(publicKey, .rsaEncryptionRaw, signature as CFData, &error) as Data?)
+    }
+
+    func testPSSDigestsShorterThanTheHashAreEncodedWithATruncatedDigestHash() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        let encodedTrailer: UInt8 = 0xBC
+        let topBit: UInt8 = 0x80
+        let cases: [(SecKeyAlgorithm, Int)] = [
+            (.rsaSignatureDigestPSSSHA1, 20), (.rsaSignatureDigestPSSSHA256, 32), (.rsaSignatureDigestPSSSHA512, 64),
+        ]
+        for (algorithm, hashByteCount) in cases {
+            for length in [1, 10, hashByteCount - 1] {
+                let digest = Data(repeating: 0x42, count: length)
+                let first = try XCTUnwrap(SecKeyCreateSignature(key, algorithm, digest as CFData, &error) as Data?, "\(length)")
+                let second = try XCTUnwrap(SecKeyCreateSignature(key, algorithm, digest as CFData, &error) as Data?, "\(length)")
+                XCTAssertEqual(first.count, Self.modulusByteCount, "\(length)")
+                XCTAssertNotEqual(first, second, "the salt is random: \(length)")
+                let block = try recoveredBlock(first, publicKey: publicKey)
+                XCTAssertEqual(block.last, encodedTrailer, "\(length)")
+                XCTAssertEqual(block.first.map { $0 & topBit }, 0, "\(length)")
+                error = nil
+                XCTAssertFalse(verifies(keyDER: try fixture("key-a.public-pkcs1.der"), message: digest, signature: first, algorithm: algorithm), "\(length)")
+            }
+        }
+    }
 }

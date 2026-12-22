@@ -411,6 +411,8 @@ private enum Operation {
         switch scheme {
         case let .hashed(.digest, .pkcs1v15, hash):
             return try key.signature(forUnsafeUncheckedPKCS1v1_5Payload: digestInfo(hash, data))
+        case let .hashed(.digest, .pss, hash) where !data.isEmpty && data.count < hash.digestByteCount:
+            return try hash.shortDigestPSSSignature(data, key: key)
         case let .hashed(input, padding, hash):
             let padding = rsaPadding(padding)
             switch hash {
