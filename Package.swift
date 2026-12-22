@@ -190,19 +190,21 @@ if !gtkBackendEnabled {
     exampleDeps.append("MacExampleSupport")
 }
 
-// WebKit abstraction — platform-independent; the GTK backend wires up the concrete
-// implementation on Linux, and Apple platforms use the system WebKit framework instead.
-// Declared unconditionally so SwiftPM can resolve it on all hosts (including macOS,
-// where Hummingbird references it via a .when(platforms: nonApple) condition in its
-// test target — the resolver validates product existence regardless of the condition).
-targets += [
-    .target(
+// WebKit compatibility module: Apple's WebKit API backed by WebKitGTK where
+// WebKitGTK is available; elsewhere a placeholder, and Apple platforms import
+// the system framework. The product exists on every host so SwiftPM can resolve
+// Hummingbird's .when(platforms: nonApple) dependency on macOS.
+if gtkWebKitEnabled {
+    targets.append(.target(
         name: "WebKit",
-        dependencies: ["SwiftOpenUICore", "PlatformSupport"],
+        dependencies: ["SwiftOpenUICore", "PlatformSupport", "CWebKitGTK"],
         path: "Sources/WebKit",
         swiftSettings: gtkSwiftSettings
-    ),
-]
+    ))
+} else {
+    targets.append(.target(name: "WebKitCompatStub", path: "Sources/WebKitCompatStub"))
+}
+let webKitProductTarget = gtkWebKitEnabled ? "WebKit" : "WebKitCompatStub"
 
 // GTK4 backend. Linux selects it by default; macOS can opt in for backend development.
 if gtkBackendEnabled {
@@ -648,7 +650,7 @@ let package = Package(
             .library(name: "PlatformSupport", targets: ["PlatformSupport"]),
         ]
         if gtkBackendEnabled {
-        p.append(.library(name: "WebKit", targets: ["WebKit"]))
+        p.append(.library(name: "WebKit", targets: [webKitProductTarget]))
         p.append(.library(name: "CGTK", targets: ["CGTK"]))
         p.append(.library(name: "CAdwaita", targets: ["CAdwaita"]))
         p.append(.library(name: "CGTKBridge", targets: ["CGTKBridge"]))
@@ -671,7 +673,7 @@ let package = Package(
         #if os(macOS)
         if !gtkBackendEnabled {
         p.append(.library(name: "BackendSwiftUI", targets: ["BackendSwiftUI"]))
-        p.append(.library(name: "WebKit", targets: ["WebKit"]))
+        p.append(.library(name: "WebKit", targets: [webKitProductTarget]))
         p.append(.library(name: "CAdwaita", targets: ["CAdwaita"]))
         p.append(.library(name: "BackendGTK4", targets: ["BackendGTK4"]))
         p.append(.library(name: "BrowserTabs", targets: ["BrowserTabs"]))
