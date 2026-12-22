@@ -90,6 +90,23 @@ final class GTK4WKWebViewTests: XCTestCase {
         XCTAssertEqual(recorder.messages.compactMap { $0 as? String }, ["allowed"])
     }
 
+    func testNavigationActionsReportTheDownloadAttribute() {
+        requireGTK()
+        let recorder = Recorder()
+        recorder.refuses = { $0?.path == "/target" }
+        let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        webView.navigationDelegate = recorder
+        webView.loadHTMLString("<a id='download' href='/target' download='name.txt'>d</a><a id='plain' href='/target'>p</a>",
+                               baseURL: URL(string: "http://download-attribute.invalid/"))
+        spin { recorder.finished == 1 }
+        for link in ["download", "plain"] {
+            let count = recorder.downloads.count
+            webView.evaluateJavaScript("document.getElementById('\(link)').click()")
+            spin { recorder.downloads.count == count + 1 }
+        }
+        XCTAssertEqual(recorder.downloads, [false, true, false])
+    }
+
     func testUndisplayableResponseIsReportedAndCancelled() {
         requireGTK()
         let recorder = Recorder()
@@ -321,6 +338,7 @@ private final class Recorder: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     var messages: [Any] = []
     var messageNames: [String] = []
     var actions: [URL?] = []
+    var downloads: [Bool] = []
     var responses: [Bool] = []
     var finished = 0
     var provisionalFailures: [any Error] = []
@@ -339,6 +357,7 @@ private final class Recorder: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         actions.append(navigationAction.request.url)
+        downloads.append(navigationAction.shouldPerformDownload)
         decisionHandler(refuses(navigationAction.request.url) ? .cancel : .allow)
     }
 

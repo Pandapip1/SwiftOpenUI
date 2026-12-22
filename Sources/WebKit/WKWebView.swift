@@ -12,16 +12,20 @@ open class WKNavigation {
 @MainActor
 open class WKNavigationAction {
     public let request: URLRequest
+    public let shouldPerformDownload: Bool
     let mayTargetMainFrame: Bool
 
-    init(request: URLRequest, mayTargetMainFrame: Bool) {
+    init(request: URLRequest, shouldPerformDownload: Bool, mayTargetMainFrame: Bool) {
         self.request = request
+        self.shouldPerformDownload = shouldPerformDownload
         self.mayTargetMainFrame = mayTargetMainFrame
     }
 
     convenience init(_ action: OpaquePointer?, mayTargetMainFrame: Bool) {
         let uri = swift_openui_wk_navigation_action_uri(action).map { String(cString: $0) }
-        self.init(request: WKNavigationAction.makeRequest(uri: uri), mayTargetMainFrame: mayTargetMainFrame)
+        self.init(request: WKNavigationAction.makeRequest(uri: uri),
+                  shouldPerformDownload: action.map { webkit_navigation_action_get_download_attribute($0) != nil } ?? false,
+                  mayTargetMainFrame: mayTargetMainFrame)
     }
 
     private static func makeRequest(uri: String?) -> URLRequest {
