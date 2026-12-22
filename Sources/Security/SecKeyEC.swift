@@ -302,7 +302,7 @@ func ecRandomKey(
         report(errSecParam, to: error)
         return nil
     }
-    return SecKey(.ecPrivateKey(key))
+    return SecKey(.ecPrivateKey(key), creation: .generated)
 }
 
 private func digest(

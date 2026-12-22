@@ -80,8 +80,28 @@ public func SecKeyGetTypeID() -> CFTypeID {
     CFTypeID(bitPattern: ObjectIdentifier(SecKey.self).hashValue)
 }
 
+private enum DEREncoding {
+    static let shortFormLimit = 128
+    static let shortHeaderByteCount = 2
+    static let longHeaderByteCount = 3
+    static let integerHeaderByteCount = 2
+    static let signedIntegerExtraByteCount = 1
+}
+
+private func largestECDSASignatureByteCount(bitCount: Int) -> Int {
+    let coordinateByteCount = (bitCount + UInt8.bitWidth - 1) / UInt8.bitWidth
+    let integerByteCount = DEREncoding.integerHeaderByteCount + coordinateByteCount + DEREncoding.signedIntegerExtraByteCount
+    let contentByteCount = 2 * integerByteCount
+    return contentByteCount + (contentByteCount < DEREncoding.shortFormLimit
+        ? DEREncoding.shortHeaderByteCount : DEREncoding.longHeaderByteCount)
+}
+
 public func SecKeyGetBlockSize(_ key: SecKey) -> Int {
-    key.traits.blockByteCount
+    switch (key.material, key.creation) {
+    case let (.ecPublicKey(ec), .generated): largestECDSASignatureByteCount(bitCount: ec.bitCount)
+    case let (.ecPrivateKey(ec), .generated): largestECDSASignatureByteCount(bitCount: ec.bitCount)
+    default: key.traits.blockByteCount
+    }
 }
 
 public func SecKeyCopyAttributes(_ key: SecKey) -> CFDictionary? {

@@ -194,10 +194,17 @@ public final class SecKey: @unchecked Sendable {
         case ecPrivateKey(ECPrivateKey)
     }
 
-    let material: Material
+    enum Creation {
+        case imported
+        case generated
+    }
 
-    init(_ material: Material) {
+    let material: Material
+    let creation: Creation
+
+    init(_ material: Material, creation: Creation = .imported) {
         self.material = material
+        self.creation = creation
     }
 }
 
@@ -306,12 +313,12 @@ public func SecKeyCreateRandomKey(
     return SecKey(.privateKey(key))
 }
 
-public func SecKeyCopyPublicKey(_ key: SecKey) -> SecKey? {
-    switch key.material {
-    case let .publicKey(key): SecKey(.publicKey(key))
-    case let .privateKey(key): SecKey(.publicKey(key.publicKey))
-    case let .ecPublicKey(key): SecKey(.ecPublicKey(key))
-    case let .ecPrivateKey(key): SecKey(.ecPublicKey(key.publicKey))
+public func SecKeyCopyPublicKey(_ key0: SecKey) -> SecKey? {
+    switch key0.material {
+    case let .publicKey(key): SecKey(.publicKey(key), creation: key0.creation)
+    case let .privateKey(key): SecKey(.publicKey(key.publicKey), creation: key0.creation)
+    case let .ecPublicKey(key): SecKey(.ecPublicKey(key), creation: key0.creation)
+    case let .ecPrivateKey(key): SecKey(.ecPublicKey(key.publicKey), creation: key0.creation)
     }
 }
 

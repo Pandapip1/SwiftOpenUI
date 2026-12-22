@@ -86,6 +86,29 @@ final class SecKeyECTests: XCTestCase {
         }
     }
 
+    func testBlockSizeDependsOnHowTheKeyWasMade() throws {
+        let largestSignatureByteCounts = [256: 72, 384: 104, 521: 141]
+        for curve in Self.curves {
+            var error: Unmanaged<CFError>?
+            let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: curve.bits]
+            let generated = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, &error))
+            let imported = try XCTUnwrap(key(try fixture("ec-\(curve.bits).private"), isPrivate: true, error: &error))
+            XCTAssertEqual(SecKeyGetBlockSize(generated), largestSignatureByteCounts[curve.bits], "\(curve.bits)")
+            XCTAssertEqual(SecKeyGetBlockSize(try XCTUnwrap(SecKeyCopyPublicKey(generated))), largestSignatureByteCounts[curve.bits], "\(curve.bits)")
+            XCTAssertEqual(SecKeyGetBlockSize(imported), curve.sharedSecretByteCount, "\(curve.bits)")
+            XCTAssertEqual(SecKeyGetBlockSize(try XCTUnwrap(SecKeyCopyPublicKey(imported))), curve.sharedSecretByteCount, "\(curve.bits)")
+            let reimported = try XCTUnwrap(key(try XCTUnwrap(SecKeyCopyExternalRepresentation(generated, &error) as Data?), isPrivate: true, error: &error))
+            XCTAssertEqual(SecKeyGetBlockSize(reimported), curve.sharedSecretByteCount, "\(curve.bits)")
+        }
+    }
+
+    func testRSABlockSizeIsTheModulusWhateverTheOrigin() throws {
+        var error: Unmanaged<CFError>?
+        let generated = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, &error))
+        XCTAssertEqual(SecKeyGetBlockSize(generated), 256)
+        XCTAssertEqual(SecKeyGetBlockSize(try XCTUnwrap(SecKeyCopyPublicKey(generated))), 256)
+    }
+
     func testRandomKeyOfSizeZeroIsP256() throws {
         var error: Unmanaged<CFError>?
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 0]
