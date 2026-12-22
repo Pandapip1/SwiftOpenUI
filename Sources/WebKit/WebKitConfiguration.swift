@@ -97,7 +97,7 @@ public final class WKUserScript: @unchecked Sendable {
 }
 
 public final class WKUserContentController: @unchecked Sendable {
-    private(set) var scripts: [WKUserScript] = []
+    public private(set) var userScripts: [WKUserScript] = []
     let manager: OpaquePointer = webkit_user_content_manager_new()
     private var handlers: [String: ScriptMessageHandlerRegistration] = [:]
     private var contentRuleLists: [WKContentRuleList] = []
@@ -110,14 +110,14 @@ public final class WKUserContentController: @unchecked Sendable {
     }
 
     public func addUserScript(_ userScript: WKUserScript) {
-        scripts.append(userScript)
+        userScripts.append(userScript)
         let time: WebKitUserScriptInjectionTime = userScript.injectionTime == .atDocumentStart
             ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END
         swift_openui_wk_manager_add_script(manager, userScript.source, time, userScript.isForMainFrameOnly ? 1 : 0)
     }
 
     public func removeAllUserScripts() {
-        scripts.removeAll()
+        userScripts.removeAll()
         webkit_user_content_manager_remove_all_scripts(manager)
     }
 
