@@ -215,7 +215,7 @@ var gtkBackendDependencies: [Target.Dependency] = [
     "SwiftOpenUICore", "CGTK", "CAdwaita", "CGTKBridge", "CGTKWidgets", "CGStreamer", "CFontconfig", "CPangoFT2", "SwiftOpenUISymbols", "PlatformSupport",
 ]
 var gtkBackendExclude: [String] = []
-if gtkWebKitEnabled { gtkBackendDependencies += ["WebKit", "CWebKitGTK"] }
+if gtkWebKitEnabled { gtkBackendDependencies.append("WebKit") }
 else { gtkBackendExclude.append("GTKWebView.swift") }
 var gtkTestExclude: [String] = []
 if !gtkWebKitEnabled { gtkTestExclude.append("GTK4WebViewTests.swift") }

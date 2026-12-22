@@ -6,10 +6,22 @@ import FoundationNetworking
 #endif
 
 public final class WKHTTPCookieStore: @unchecked Sendable {
-    var reader: (@escaping ([HTTPCookie]) -> Void) -> Void = { $0([]) }
+    private let session: OpaquePointer
 
-    public func getAllCookies(_ completionHandler: @escaping ([HTTPCookie]) -> Void) {
-        reader(completionHandler)
+    init(session: OpaquePointer) { self.session = session }
+
+    public func getAllCookies(_ completionHandler: @escaping @MainActor @Sendable ([HTTPCookie]) -> Void) {
+        let read = Unmanaged.passRetained(CookieRead(completionHandler))
+        swift_openui_wk_session_get_cookies(session, { name, value, domain, done, context in
+            guard let context else { return }
+            let read = Unmanaged<CookieRead>.fromOpaque(context)
+            if done != 0 {
+                let state = read.takeRetainedValue()
+                MainActor.assumeIsolated { state.completion(state.cookies) }
+            } else if let name, let value, let domain {
+                read.takeUnretainedValue().append(name: String(cString: name), value: String(cString: value), domain: String(cString: domain))
+            }
+        }, read.toOpaque())
     }
 
     public func allCookies() async -> [HTTPCookie] {
@@ -19,8 +31,20 @@ public final class WKHTTPCookieStore: @unchecked Sendable {
     }
 }
 
+nonisolated private final class CookieRead: @unchecked Sendable {
+    let completion: @MainActor @Sendable ([HTTPCookie]) -> Void
+    private(set) var cookies: [HTTPCookie] = []
+
+    init(_ completion: @escaping @MainActor @Sendable ([HTTPCookie]) -> Void) { self.completion = completion }
+
+    func append(name: String, value: String, domain: String) {
+        guard let cookie = HTTPCookie(properties: [.name: name, .value: value, .domain: domain, .path: "/"]) else { return }
+        cookies.append(cookie)
+    }
+}
+
 public final class WKWebsiteDataStore: @unchecked Sendable {
-    public let httpCookieStore = WKHTTPCookieStore()
+    public let httpCookieStore: WKHTTPCookieStore
     public let isPersistent: Bool
     public var identifier: UUID? { nil }
 
@@ -31,6 +55,7 @@ public final class WKWebsiteDataStore: @unchecked Sendable {
         networkSession = isPersistent
             ? OpaquePointer(g_object_ref(gpointer(webkit_network_session_get_default())))
             : webkit_network_session_new_ephemeral()
+        httpCookieStore = WKHTTPCookieStore(session: networkSession)
     }
 
     isolated deinit { g_object_unref(gpointer(networkSession)) }

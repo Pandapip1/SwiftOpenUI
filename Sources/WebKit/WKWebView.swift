@@ -12,14 +12,16 @@ open class WKNavigation {
 @MainActor
 open class WKNavigationAction {
     public let request: URLRequest
+    let mayTargetMainFrame: Bool
 
-    init(request: URLRequest) {
+    init(request: URLRequest, mayTargetMainFrame: Bool) {
         self.request = request
+        self.mayTargetMainFrame = mayTargetMainFrame
     }
 
-    convenience init(_ action: OpaquePointer?) {
+    convenience init(_ action: OpaquePointer?, mayTargetMainFrame: Bool) {
         let uri = swift_openui_wk_navigation_action_uri(action).map { String(cString: $0) }
-        self.init(request: WKNavigationAction.makeRequest(uri: uri))
+        self.init(request: WKNavigationAction.makeRequest(uri: uri), mayTargetMainFrame: mayTargetMainFrame)
     }
 
     private static func makeRequest(uri: String?) -> URLRequest {
@@ -64,6 +66,9 @@ public protocol WKNavigationDelegate: NSObjectProtocol {
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void)
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void)
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!)
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!)
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!)
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error)
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error)
@@ -79,6 +84,9 @@ extension WKNavigationDelegate {
                         decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
         decisionHandler(navigationResponse.canShowMIMEType ? .allow : .cancel)
     }
+    public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {}
+    public func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {}
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {}
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {}
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {}
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {}
@@ -103,6 +111,14 @@ open class WKWebView {
     public weak var navigationDelegate: (any WKNavigationDelegate)?
     public weak var uiDelegate: (any WKUIDelegate)?
     public var configuration: WKWebViewConfiguration { storedConfiguration.copy() }
+    public var url: URL? { webkit_web_view_get_uri(view).flatMap { URL(string: String(cString: $0)) } }
+    public var title: String? { webkit_web_view_get_title(view).map { String(cString: $0) } }
+    public var isLoading: Bool { webkit_web_view_is_loading(view) != 0 }
+    public var estimatedProgress: Double { webkit_web_view_get_estimated_load_progress(view) }
+    public var customUserAgent: String? {
+        didSet { webkit_settings_set_user_agent(webkit_web_view_get_settings(view), customUserAgent) }
+    }
+    var propertiesChanged: (() -> Void)?
 
     let view: UnsafeMutablePointer<WebKitWebView>
     private(set) weak var relatedWebView: WKWebView?
@@ -135,6 +151,8 @@ open class WKWebView {
         g_object_unref(gpointer(view))
     }
 
+    @_spi(SwiftOpenUIBackend) public var _gtkWidget: OpaquePointer { OpaquePointer(widget) }
+
     var widget: UnsafeMutablePointer<GtkWidget> {
         UnsafeMutableRawPointer(view).assumingMemoryBound(to: GtkWidget.self)
     }
@@ -153,7 +171,51 @@ open class WKWebView {
         return navigation
     }
 
+    @discardableResult
+    public func loadHTMLString(_ string: String, baseURL: URL?) -> WKNavigation? {
+        let navigation = WKNavigation()
+        requestedNavigation = navigation
+        webkit_web_view_load_html(view, string, baseURL?.absoluteString)
+        return navigation
+    }
+
+    @discardableResult
+    public func reload() -> WKNavigation? {
+        let navigation = WKNavigation()
+        requestedNavigation = navigation
+        webkit_web_view_reload(view)
+        return navigation
+    }
+
+    @discardableResult
+    public func reloadFromOrigin() -> WKNavigation? {
+        let navigation = WKNavigation()
+        requestedNavigation = navigation
+        webkit_web_view_reload_bypass_cache(view)
+        return navigation
+    }
+
     public func stopLoading() { webkit_web_view_stop_loading(view) }
+
+    public func callAsyncJavaScript(_ functionBody: String, arguments: [String: Any] = [:],
+                                    contentWorld: WKContentWorld) async throws -> Any? {
+        let names = arguments.keys.sorted()
+        let values = try names.map { name -> String in
+            let data = try JSONSerialization.data(withJSONObject: [arguments[name] ?? NSNull()])
+            return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+        }
+        let body = "return await (async function(\(names.joined(separator: ","))) {\n\(functionBody)\n})(\(values.joined(separator: ",")));"
+        return try await withCheckedThrowingContinuation { continuation in
+            let call = Unmanaged.passRetained(AsyncCall(continuation))
+            swift_openui_wk_call_async(view, body, { kind, json, milliseconds, message, context in
+                guard let context else { return }
+                let call = Unmanaged<AsyncCall>.fromOpaque(context).takeRetainedValue()
+                let message = message.map { String(cString: $0) }
+                let json = json.map { String(cString: $0) }
+                call.finish(JavaScriptValue(kind: kind, json: json, milliseconds: milliseconds), exception: message)
+            }, call.toOpaque())
+        }
+    }
 
     public func evaluateJavaScript(_ javaScriptString: String,
                                    completionHandler: (@MainActor @Sendable (Any?, (any Error)?) -> Void)? = nil) {
@@ -176,6 +238,13 @@ open class WKWebView {
             let webView = Unmanaged<WKWebView>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated { webView.loadChanged(event) }
         }, context))
+        for property in ["notify::uri", "notify::title", "notify::estimated-load-progress", "notify::is-loading"] {
+            signalHandlers.append(swift_openui_wk_on_notify(view, property, { _, _, context in
+                guard let context else { return }
+                let webView = Unmanaged<WKWebView>.fromOpaque(context).takeUnretainedValue()
+                MainActor.assumeIsolated { webView.propertiesChanged?() }
+            }, context))
+        }
         signalHandlers.append(swift_openui_wk_on_load_failed(view, { _, event, uri, error, context in
             guard let context else { return 0 }
             let webView = Unmanaged<WKWebView>.fromOpaque(context).takeUnretainedValue()
@@ -200,7 +269,7 @@ open class WKWebView {
         signalHandlers.append(swift_openui_wk_on_create(view, { _, action, context in
             guard let context else { return nil }
             let webView = Unmanaged<WKWebView>.fromOpaque(context).takeUnretainedValue()
-            return MainActor.assumeIsolated { webView.createWebView(for: WKNavigationAction(action)) }
+            return MainActor.assumeIsolated { webView.createWebView(for: WKNavigationAction(action, mayTargetMainFrame: true)) }
         }, context))
     }
 
@@ -210,6 +279,11 @@ open class WKWebView {
             currentNavigation = requestedNavigation ?? WKNavigation()
             requestedNavigation = nil
             currentNavigationFailed = false
+            navigationDelegate?.webView(self, didStartProvisionalNavigation: currentNavigation)
+        case WEBKIT_LOAD_REDIRECTED:
+            navigationDelegate?.webView(self, didReceiveServerRedirectForProvisionalNavigation: currentNavigation)
+        case WEBKIT_LOAD_COMMITTED:
+            navigationDelegate?.webView(self, didCommit: currentNavigation)
         case WEBKIT_LOAD_FINISHED:
             guard !currentNavigationFailed else { return }
             navigationDelegate?.webView(self, didFinish: currentNavigation)
@@ -230,7 +304,8 @@ open class WKWebView {
     private func decide(_ decision: PendingDecision, type: WebKitPolicyDecisionType) {
         switch type {
         case WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION:
-            let action = WKNavigationAction(swift_openui_wk_decision_navigation_action(decision.decision))
+            let action = WKNavigationAction(swift_openui_wk_decision_navigation_action(decision.decision),
+                                            mayTargetMainFrame: swift_openui_webkit_navigation_decision_is_main_frame(decision.decision, type) != 0)
             guard let navigationDelegate else { return decision.apply(WKNavigationActionPolicy.allow) }
             navigationDelegate.webView(self, decidePolicyFor: action) { policy in decision.apply(policy) }
         case WEBKIT_POLICY_DECISION_TYPE_RESPONSE:
@@ -297,6 +372,27 @@ private final class PendingDecision {
         precondition(!decided, "Completion handler passed to a WKNavigationDelegate decidePolicyFor method was called more than once")
         decided = true
         operation(decision)
+    }
+}
+
+nonisolated private final class AsyncCall: @unchecked Sendable {
+    let continuation: CheckedContinuation<Any?, any Error>
+
+    init(_ continuation: CheckedContinuation<Any?, any Error>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ value: JavaScriptValue, exception: String?) {
+        if let exception {
+            return continuation.resume(throwing: WKError(.javaScriptExceptionOccurred, userInfo: [
+                NSLocalizedFailureReasonErrorKey: exception, WKJavaScriptExceptionMessageErrorKey: exception,
+            ]))
+        }
+        switch value {
+        case .undefined: continuation.resume(returning: nil)
+        case .value(let object): continuation.resume(returning: object)
+        case .unsupported: continuation.resume(throwing: WKError(.javaScriptResultTypeIsUnsupported))
+        }
     }
 }
 

@@ -70,25 +70,33 @@ public final class WebPage {
     public private(set) var title = ""
     public private(set) var isLoading = false
     public private(set) var estimatedProgress = 0.0
-    public var customUserAgent: String? { didSet { _backend?.setCustomUserAgent(customUserAgent) } }
+    public var customUserAgent: String? { didSet { loadedWebView?.customUserAgent = customUserAgent } }
 
-    private enum PendingLoad { case request(URLRequest), html(String, URL) }
-    private var pendingLoad: PendingLoad?
     private let configuration: Configuration
     private let navigationDecider: (any NavigationDeciding)?
-    @_spi(SwiftOpenUIBackend) public var _backend: (any _WebPageBackend)? {
-        didSet {
-            guard let backend = _backend else { return }
-            backend.configure(
-                persistentDataStore: configuration.websiteDataStore.isPersistent,
-                userScripts: configuration.userContentController.scripts
-            )
-            configuration.websiteDataStore.httpCookieStore.reader = { [weak backend] completion in
-                backend?.getAllCookies(completion) ?? completion([])
-            }
-            _backend?.setCustomUserAgent(customUserAgent)
-            if let pendingLoad { perform(pendingLoad) }
+    private let navigation = PageNavigation()
+    private var loadedWebView: WKWebView?
+    private var pendingURL: URL?
+
+    @_spi(SwiftOpenUIBackend) public var _webView: WKWebView {
+        if let loadedWebView { return loadedWebView }
+        let webConfiguration = WKWebViewConfiguration()
+        webConfiguration.websiteDataStore = configuration.websiteDataStore
+        webConfiguration.userContentController = configuration.userContentController
+        let webView = WKWebView(frame: .zero, configuration: webConfiguration)
+        webView.customUserAgent = customUserAgent
+        navigation.page = self
+        webView.navigationDelegate = navigation
+        webView.propertiesChanged = { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            self.updateProperties(from: webView)
         }
+        loadedWebView = webView
+        if let pendingURL {
+            self.pendingURL = nil
+            webView.load(URLRequest(url: pendingURL))
+        }
+        return webView
     }
 
     /// `navigationDecider` is retained for the page's lifetime.
@@ -99,7 +107,7 @@ public final class WebPage {
 
     /// A page of `kind` with its own new, non-persistent store, in which
     /// `userScripts` run. The same API as on Apple platforms, where pages are
-    /// prepared ahead of time; a WebKitGTK view is made when it is first shown,
+    /// prepared ahead of time; a WebKitGTK view is made when it is first used,
     /// so there is nothing to prepare here.
     public convenience init(prepared kind: Kind, userScripts: [WKUserScript] = [],
                             navigationDecider: (any NavigationDeciding)? = nil) {
@@ -124,13 +132,13 @@ public final class WebPage {
         self.configuration = configuration
         self.navigationDecider = navigationDecider
         if case .requested(let requested) = configuration.identity { customUserAgent = requested }
-        if let initialURL { pendingLoad = .request(URLRequest(url: initialURL)) }
+        pendingURL = initialURL
     }
 
     @discardableResult
     public func load(_ request: URLRequest) -> AsyncThrowingStream<NavigationEvent, any Error> {
-        pendingLoad = .request(request)
-        perform(.request(request))
+        pendingURL = nil
+        _webView.load(request)
         return eventsForCurrentNavigation()
     }
 
@@ -139,10 +147,7 @@ public final class WebPage {
         guard let url else {
             return AsyncThrowingStream { $0.finish(throwing: NavigationError.invalidURL) }
         }
-        let request = URLRequest(url: url)
-        pendingLoad = .request(request)
-        perform(.request(request))
-        return eventsForCurrentNavigation()
+        return load(URLRequest(url: url))
     }
 
     @discardableResult
@@ -150,17 +155,18 @@ public final class WebPage {
         html: String,
         baseURL: URL = URL(string: "about:blank")!
     ) -> AsyncThrowingStream<NavigationEvent, any Error> {
-        pendingLoad = .html(html, baseURL)
-        perform(.html(html, baseURL))
+        pendingURL = nil
+        _webView.loadHTMLString(html, baseURL: baseURL)
         return eventsForCurrentNavigation()
     }
 
     @discardableResult
     public func reload(fromOrigin: Bool) -> AsyncThrowingStream<NavigationEvent, any Error> {
-        _backend?.reload(fromOrigin: fromOrigin)
+        if fromOrigin { _webView.reloadFromOrigin() } else { _webView.reload() }
         return eventsForCurrentNavigation()
     }
-    public func stopLoading() { _backend?.stopLoading() }
+
+    public func stopLoading() { loadedWebView?.stopLoading() }
 
     @discardableResult
     public func callJavaScript(
@@ -169,16 +175,7 @@ public final class WebPage {
         in frame: FrameInfo? = nil,
         contentWorld: WKContentWorld? = nil
     ) async throws -> sending Any? {
-        _ = frame; _ = contentWorld
-        guard let backend = _backend else { throw NavigationError.pageClosed }
-        let names = arguments.keys.sorted()
-        let values = try names.map { key -> String in
-            let data = try JSONSerialization.data(withJSONObject: [arguments[key] ?? NSNull()])
-            let json = String(decoding: data, as: UTF8.self)
-            return String(json.dropFirst().dropLast())
-        }
-        let source = "(async function(\(names.joined(separator: ","))){\(functionBody)})(\(values.joined(separator: ",")))"
-        return try await backend.evaluateJavaScript(source)
+        try await _webView.callAsyncJavaScript(functionBody, arguments: arguments, contentWorld: contentWorld ?? .page)
     }
 
     private var observers: [UUID: AsyncThrowingStream<NavigationEvent, any Error>.Continuation] = [:]
@@ -192,50 +189,68 @@ public final class WebPage {
         }
     }
 
-    private func perform(_ load: PendingLoad) {
-        guard let backend = _backend else { return }
-        switch load {
-        case .request(let request): backend.load(request)
-        case .html(let html, let baseURL): backend.load(html: html, baseURL: baseURL)
-        }
-    }
-
-    @_spi(SwiftOpenUIBackend)
-    public func _navigationEvent(_ event: NavigationEvent, url: URL?, title: String, progress: Double) {
-        _updateProperties(url: url, title: title, progress: progress)
+    fileprivate func navigationEvent(_ event: NavigationEvent, in webView: WKWebView) {
+        updateProperties(from: webView)
         isLoading = event != .finished
         for observer in observers.values { observer.yield(event) }
-        if event == .finished {
-            for observer in observers.values { observer.finish() }
-            observers.removeAll()
-        }
+        if event == .finished { finishObservers(throwing: nil) }
     }
 
-
-    /// Asks the decider about a navigation. Backends cancel the navigation
-    /// when this returns `.cancel`.
-    @_spi(SwiftOpenUIBackend)
-    public func _decidePolicy(for action: NavigationAction) -> NavigationActionPolicy {
-        navigationDecider?.decidePolicy(for: action) ?? .allow
+    fileprivate func navigationFailed(_ error: any Error, in webView: WKWebView) {
+        updateProperties(from: webView)
+        isLoading = false
+        finishObservers(throwing: error)
     }
 
-    @_spi(SwiftOpenUIBackend)
-    public func _updateProperties(url: URL?, title: String, progress: Double) {
-        self.url = url
-        self.title = title
-        estimatedProgress = progress
+    private func finishObservers(throwing error: (any Error)?) {
+        for observer in observers.values { observer.finish(throwing: error) }
+        observers.removeAll()
+    }
+
+    fileprivate func decidePolicy(for action: WKNavigationAction) -> NavigationActionPolicy {
+        navigationDecider?.decidePolicy(for: NavigationAction(request: action.request, isMainFrame: action.mayTargetMainFrame)) ?? .allow
+    }
+
+    private func updateProperties(from webView: WKWebView) {
+        url = webView.url
+        title = webView.title ?? ""
+        estimatedProgress = webView.estimatedProgress
     }
 }
 
-@_spi(SwiftOpenUIBackend)
-@MainActor
-public protocol _WebPageBackend: AnyObject {
-    func load(_ request: URLRequest)
-    func load(html: String, baseURL: URL)
-    func setCustomUserAgent(_ userAgent: String?)
-    func reload(fromOrigin: Bool)
-    func stopLoading()
-    func configure(persistentDataStore: Bool, userScripts: [WKUserScript])
-    func getAllCookies(_ completion: @escaping ([HTTPCookie]) -> Void)
-    func evaluateJavaScript(_ source: String) async throws -> sending Any?
+private final class PageNavigation: NSObject, WKNavigationDelegate {
+    weak var page: WebPage?
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(page?.decidePolicy(for: navigationAction) == .cancel ? .cancel : .allow)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        page?.navigationEvent(.startedProvisionalNavigation, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        page?.navigationEvent(.receivedServerRedirect, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        page?.navigationEvent(.committed, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        page?.navigationEvent(.finished, in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        page?.navigationFailed(WebPage.NavigationError.failedProvisionalNavigation(error), in: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        page?.navigationFailed(error, in: webView)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        page?.navigationFailed(WebPage.NavigationError.webContentProcessTerminated, in: webView)
+    }
 }
