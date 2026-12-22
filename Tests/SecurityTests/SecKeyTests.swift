@@ -38,13 +38,16 @@ final class SecKeyTests: XCTestCase {
         let pkcs1v15: SecKeyAlgorithm
         let pss: SecKeyAlgorithm
         let digestByteCount: Int
+        let digestPKCS1v15: SecKeyAlgorithm
+        let digestPSS: SecKeyAlgorithm
     }
 
     private static let hashedAlgorithms = [
-        HashedAlgorithms(name: "sha1", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA1, pss: .rsaSignatureMessagePSSSHA1, digestByteCount: 20),
-        HashedAlgorithms(name: "sha256", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA256, pss: .rsaSignatureMessagePSSSHA256, digestByteCount: 32),
-        HashedAlgorithms(name: "sha384", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA384, pss: .rsaSignatureMessagePSSSHA384, digestByteCount: 48),
-        HashedAlgorithms(name: "sha512", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA512, pss: .rsaSignatureMessagePSSSHA512, digestByteCount: 64),
+        HashedAlgorithms(name: "sha224", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA224, pss: .rsaSignatureMessagePSSSHA224, digestByteCount: 28, digestPKCS1v15: .rsaSignatureDigestPKCS1v15SHA224, digestPSS: .rsaSignatureDigestPSSSHA224),
+        HashedAlgorithms(name: "sha1", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA1, pss: .rsaSignatureMessagePSSSHA1, digestByteCount: 20, digestPKCS1v15: .rsaSignatureDigestPKCS1v15SHA1, digestPSS: .rsaSignatureDigestPSSSHA1),
+        HashedAlgorithms(name: "sha256", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA256, pss: .rsaSignatureMessagePSSSHA256, digestByteCount: 32, digestPKCS1v15: .rsaSignatureDigestPKCS1v15SHA256, digestPSS: .rsaSignatureDigestPSSSHA256),
+        HashedAlgorithms(name: "sha384", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA384, pss: .rsaSignatureMessagePSSSHA384, digestByteCount: 48, digestPKCS1v15: .rsaSignatureDigestPKCS1v15SHA384, digestPSS: .rsaSignatureDigestPSSSHA384),
+        HashedAlgorithms(name: "sha512", pkcs1v15: .rsaSignatureMessagePKCS1v15SHA512, pss: .rsaSignatureMessagePSSSHA512, digestByteCount: 64, digestPKCS1v15: .rsaSignatureDigestPKCS1v15SHA512, digestPSS: .rsaSignatureDigestPSSSHA512),
     ]
 
     func testAcceptsOpenSSLSignatures() throws {
@@ -322,5 +325,92 @@ final class SecKeyTests: XCTestCase {
             XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam), name)
             error = nil
         }
+    }
+
+    func testDigestAlgorithmsVerifyOpenSSLSignaturesOverTheDigest() throws {
+        let key = try fixture("key-a.public-pkcs1.der")
+        for hashed in Self.hashedAlgorithms {
+            let digest = try fixture("message.\(hashed.name).digest")
+            XCTAssertEqual(digest.count, hashed.digestByteCount, hashed.name)
+            XCTAssertTrue(
+                verifies(keyDER: key, message: digest, signature: try fixture("key-a.pkcs1-\(hashed.name).sig"),
+                         algorithm: hashed.digestPKCS1v15), hashed.name)
+            XCTAssertTrue(
+                verifies(keyDER: key, message: digest, signature: try fixture("key-a.pss-\(hashed.name).sig"),
+                         algorithm: hashed.digestPSS), hashed.name)
+            XCTAssertFalse(
+                verifies(keyDER: key, message: digest, signature: try fixture("key-a.pss-\(hashed.name).sig"),
+                         algorithm: hashed.digestPKCS1v15), hashed.name)
+            XCTAssertFalse(
+                verifies(keyDER: key, message: try fixture("message.txt"), signature: try fixture("key-a.pkcs1-\(hashed.name).sig"),
+                         algorithm: hashed.digestPKCS1v15), hashed.name)
+        }
+    }
+
+    func testDigestAlgorithmsSignLikeOpenSSL() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKeyDER = try fixture("key-a.public-pkcs1.der")
+        for hashed in Self.hashedAlgorithms {
+            let digest = try fixture("message.\(hashed.name).digest")
+            XCTAssertEqual(SecKeyCreateSignature(key, hashed.digestPKCS1v15, digest as CFData, &error) as Data?,
+                           try fixture("key-a.pkcs1-\(hashed.name).sig"), hashed.name)
+            let pss = try XCTUnwrap(SecKeyCreateSignature(key, hashed.digestPSS, digest as CFData, &error) as Data?)
+            XCTAssertTrue(verifies(keyDER: publicKeyDER, message: digest, signature: pss, algorithm: hashed.digestPSS), hashed.name)
+        }
+    }
+
+    func testRawSignaturesAreTheBareRSAOperationOnZeroPaddedData() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let input = try fixture("raw-input.bin")
+        XCTAssertEqual(SecKeyCreateSignature(key, .rsaSignatureRaw, input as CFData, &error) as Data?,
+                       try fixture("key-a.raw.sig"))
+        XCTAssertTrue(verifies(keyDER: try fixture("key-a.public-pkcs1.der"), message: input,
+                               signature: try fixture("key-a.raw.sig"), algorithm: .rsaSignatureRaw))
+        XCTAssertFalse(verifies(keyDER: try fixture("key-a.public-pkcs1.der"), message: input + Data([0x00]),
+                                signature: try fixture("key-a.raw.sig"), algorithm: .rsaSignatureRaw))
+    }
+
+    func testRawVerificationIgnoresLeadingZeroBytesOfTheRecoveredBlockOnly() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKeyDER = try fixture("key-a.public-pkcs1.der")
+        let signature = try XCTUnwrap(SecKeyCreateSignature(key, .rsaSignatureRaw, Data([0x05, 0x06]) as CFData, &error) as Data?)
+        XCTAssertTrue(verifies(keyDER: publicKeyDER, message: Data([0x05, 0x06]), signature: signature, algorithm: .rsaSignatureRaw))
+        XCTAssertFalse(verifies(keyDER: publicKeyDER, message: Data([0x00, 0x05, 0x06]), signature: signature, algorithm: .rsaSignatureRaw))
+        XCTAssertFalse(verifies(keyDER: publicKeyDER, message: Data(count: 254) + Data([0x05, 0x06]), signature: signature, algorithm: .rsaSignatureRaw))
+    }
+
+    func testRawSignaturesRefuseDataLongerThanTheModulus() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let modulusByteCount = 256
+        XCTAssertNotNil(SecKeyCreateSignature(key, .rsaSignatureRaw, Data(repeating: 0x07, count: modulusByteCount) as CFData, &error))
+        error = nil
+        XCTAssertNil(SecKeyCreateSignature(key, .rsaSignatureRaw, Data(repeating: 0x07, count: modulusByteCount + 1) as CFData, &error))
+        XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam))
+    }
+
+    func testPKCS1DigestPaddingSignsAnyPayloadThatFits() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let input = try fixture("raw-input.bin")
+        XCTAssertEqual(SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15Raw, input as CFData, &error) as Data?,
+                       try fixture("key-a.pkcs1-digest-raw.sig"))
+        XCTAssertTrue(verifies(keyDER: try fixture("key-a.public-pkcs1.der"), message: input,
+                               signature: try fixture("key-a.pkcs1-digest-raw.sig"), algorithm: .rsaSignatureDigestPKCS1v15Raw))
+        let largestPayloadByteCount = 245
+        XCTAssertNotNil(SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15Raw, Data(repeating: 0x07, count: largestPayloadByteCount) as CFData, &error))
+        error = nil
+        XCTAssertNil(SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15Raw, Data(repeating: 0x07, count: largestPayloadByteCount + 1) as CFData, &error))
+        XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam))
+    }
+
+    func testPSSNamesCarryAppleSaltLengths() {
+        XCTAssertEqual(SecKeyAlgorithm.rsaSignatureMessagePSSSHA224.rawValue as String, "algid:sign:RSA:message-PSS:SHA224:SHA224:24")
+        XCTAssertEqual(SecKeyAlgorithm.rsaSignatureDigestPSSSHA512.rawValue as String, "algid:sign:RSA:digest-PSS:SHA512:SHA512:64")
+        XCTAssertEqual(SecKeyAlgorithm.rsaSignatureRaw.rawValue as String, "algid:sign:RSA:raw")
+        XCTAssertEqual(SecKeyAlgorithm.rsaSignatureDigestPKCS1v15Raw.rawValue as String, "algid:sign:RSA:digest-PKCS1v15")
     }
 }

@@ -38,11 +38,12 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
     }
 
     fileprivate enum Hash: CaseIterable {
-        case sha1, sha256, sha384, sha512
+        case sha1, sha224, sha256, sha384, sha512
 
         var name: String {
             switch self {
             case .sha1: "SHA1"
+            case .sha224: "SHA224"
             case .sha256: "SHA256"
             case .sha384: "SHA384"
             case .sha512: "SHA512"
@@ -51,10 +52,20 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
 
         var digestByteCount: Int {
             switch self {
-            case .sha1: Insecure.SHA1.byteCount
-            case .sha256: SHA256.byteCount
-            case .sha384: SHA384.byteCount
-            case .sha512: SHA512.byteCount
+            case .sha1: Insecure.SHA1.Digest.byteCount
+            case .sha224: SHA224Digest.byteCount
+            case .sha256: SHA256.Digest.byteCount
+            case .sha384: SHA384.Digest.byteCount
+            case .sha512: SHA512.Digest.byteCount
+            }
+        }
+
+        private static let appleSHA224PSSNamedSaltByteCount = 24
+
+        var namedSaltByteCount: Int {
+            switch self {
+            case .sha224: Self.appleSHA224PSSNamedSaltByteCount
+            default: digestByteCount
             }
         }
     }
@@ -63,41 +74,70 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
         case pkcs1v15, pss
     }
 
-    fileprivate struct Scheme {
-        let padding: Padding
-        let hash: Hash
+    fileprivate enum Input {
+        case message, digest
+    }
+
+    fileprivate enum Scheme {
+        case hashed(Input, Padding, Hash)
+        case pkcs1v15Digest
+        case raw
     }
 
     fileprivate var scheme: Scheme? {
         Self.schemes[self]
     }
 
-    private static func make(_ padding: Padding, _ hash: Hash) -> SecKeyAlgorithm {
+    private static func make(_ input: Input, _ padding: Padding, _ hash: Hash) -> SecKeyAlgorithm {
+        let kind = input == .message ? "message" : "digest"
         switch padding {
         case .pkcs1v15:
-            SecKeyAlgorithm(rawValue: "algid:sign:RSA:message-PKCS1v15:\(hash.name)")
+            return SecKeyAlgorithm(rawValue: "algid:sign:RSA:\(kind)-PKCS1v15:\(hash.name)")
         case .pss:
-            SecKeyAlgorithm(rawValue: "algid:sign:RSA:message-PSS:\(hash.name):\(hash.name):\(hash.digestByteCount)")
+            return SecKeyAlgorithm(
+                rawValue: "algid:sign:RSA:\(kind)-PSS:\(hash.name):\(hash.name):\(hash.namedSaltByteCount)"
+            )
         }
     }
 
     private static let schemes: [SecKeyAlgorithm: Scheme] = {
-        var schemes: [SecKeyAlgorithm: Scheme] = [:]
+        var schemes: [SecKeyAlgorithm: Scheme] = [
+            rsaSignatureRaw: .raw,
+            rsaSignatureDigestPKCS1v15Raw: .pkcs1v15Digest,
+        ]
         for hash in Hash.allCases {
-            schemes[make(.pkcs1v15, hash)] = Scheme(padding: .pkcs1v15, hash: hash)
-            schemes[make(.pss, hash)] = Scheme(padding: .pss, hash: hash)
+            for padding in [Padding.pkcs1v15, .pss] {
+                for input in [Input.message, .digest] {
+                    schemes[make(input, padding, hash)] = .hashed(input, padding, hash)
+                }
+            }
         }
         return schemes
     }()
 
-    public static let rsaSignatureMessagePKCS1v15SHA1 = make(.pkcs1v15, .sha1)
-    public static let rsaSignatureMessagePKCS1v15SHA256 = make(.pkcs1v15, .sha256)
-    public static let rsaSignatureMessagePKCS1v15SHA384 = make(.pkcs1v15, .sha384)
-    public static let rsaSignatureMessagePKCS1v15SHA512 = make(.pkcs1v15, .sha512)
-    public static let rsaSignatureMessagePSSSHA1 = make(.pss, .sha1)
-    public static let rsaSignatureMessagePSSSHA256 = make(.pss, .sha256)
-    public static let rsaSignatureMessagePSSSHA384 = make(.pss, .sha384)
-    public static let rsaSignatureMessagePSSSHA512 = make(.pss, .sha512)
+    public static let rsaSignatureRaw = SecKeyAlgorithm(rawValue: "algid:sign:RSA:raw")
+    public static let rsaSignatureDigestPKCS1v15Raw = SecKeyAlgorithm(rawValue: "algid:sign:RSA:digest-PKCS1v15")
+
+    public static let rsaSignatureDigestPKCS1v15SHA1 = make(.digest, .pkcs1v15, .sha1)
+    public static let rsaSignatureDigestPKCS1v15SHA224 = make(.digest, .pkcs1v15, .sha224)
+    public static let rsaSignatureDigestPKCS1v15SHA256 = make(.digest, .pkcs1v15, .sha256)
+    public static let rsaSignatureDigestPKCS1v15SHA384 = make(.digest, .pkcs1v15, .sha384)
+    public static let rsaSignatureDigestPKCS1v15SHA512 = make(.digest, .pkcs1v15, .sha512)
+    public static let rsaSignatureMessagePKCS1v15SHA1 = make(.message, .pkcs1v15, .sha1)
+    public static let rsaSignatureMessagePKCS1v15SHA224 = make(.message, .pkcs1v15, .sha224)
+    public static let rsaSignatureMessagePKCS1v15SHA256 = make(.message, .pkcs1v15, .sha256)
+    public static let rsaSignatureMessagePKCS1v15SHA384 = make(.message, .pkcs1v15, .sha384)
+    public static let rsaSignatureMessagePKCS1v15SHA512 = make(.message, .pkcs1v15, .sha512)
+    public static let rsaSignatureDigestPSSSHA1 = make(.digest, .pss, .sha1)
+    public static let rsaSignatureDigestPSSSHA224 = make(.digest, .pss, .sha224)
+    public static let rsaSignatureDigestPSSSHA256 = make(.digest, .pss, .sha256)
+    public static let rsaSignatureDigestPSSSHA384 = make(.digest, .pss, .sha384)
+    public static let rsaSignatureDigestPSSSHA512 = make(.digest, .pss, .sha512)
+    public static let rsaSignatureMessagePSSSHA1 = make(.message, .pss, .sha1)
+    public static let rsaSignatureMessagePSSSHA224 = make(.message, .pss, .sha224)
+    public static let rsaSignatureMessagePSSSHA256 = make(.message, .pss, .sha256)
+    public static let rsaSignatureMessagePSSSHA384 = make(.message, .pss, .sha384)
+    public static let rsaSignatureMessagePSSSHA512 = make(.message, .pss, .sha512)
 }
 
 public enum SecKeyOperationType: Int, Sendable {
@@ -255,24 +295,98 @@ private func rsaPadding(_ padding: SecKeyAlgorithm.Padding) -> _RSA.Signing.Padd
     }
 }
 
+private enum Operation {
+    static let pkcs1v15BlockPrefix: [UInt8] = [0x00, 0x01]
+    static let pkcs1v15BlockFill: UInt8 = 0xFF
+    static let pkcs1v15BlockSeparator: UInt8 = 0x00
+    static let pkcs1v15MinimumFillByteCount = 8
+    static let pkcs1v15BlockOverhead = pkcs1v15BlockPrefix.count + 1 + pkcs1v15MinimumFillByteCount
+
+    static func hashed<H: HashFunction>(
+        _ hash: H.Type, _ input: SecKeyAlgorithm.Input, _ data: Data, _ padding: _RSA.Signing.Padding,
+        key: _RSA.Signing.PrivateKey
+    ) throws -> _RSA.Signing.RSASignature {
+        switch input {
+        case .message: try key.signature(for: H.hash(data: data), padding: padding)
+        case .digest: try key.signature(forPrehashedDigest: data, using: H.self, padding: padding)
+        }
+    }
+
+    static func isValid<H: HashFunction>(
+        _ hash: H.Type, _ input: SecKeyAlgorithm.Input, _ data: Data, _ padding: _RSA.Signing.Padding,
+        signature: _RSA.Signing.RSASignature, key: _RSA.Signing.PublicKey
+    ) -> Bool {
+        switch input {
+        case .message: key.isValidSignature(signature, for: H.hash(data: data), padding: padding)
+        case .digest: key.isValidSignature(signature, forPrehashedDigest: data, using: H.self, padding: padding)
+        }
+    }
+
+    static func sign(
+        _ scheme: SecKeyAlgorithm.Scheme, _ data: Data, key: _RSA.Signing.PrivateKey
+    ) throws -> _RSA.Signing.RSASignature {
+        let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
+        switch scheme {
+        case let .hashed(input, padding, hash):
+            let padding = rsaPadding(padding)
+            switch hash {
+            case .sha1: return try Self.hashed(Insecure.SHA1.self, input, data, padding, key: key)
+            case .sha224: return try Self.hashed(SHA224.self, input, data, padding, key: key)
+            case .sha256: return try Self.hashed(SHA256.self, input, data, padding, key: key)
+            case .sha384: return try Self.hashed(SHA384.self, input, data, padding, key: key)
+            case .sha512: return try Self.hashed(SHA512.self, input, data, padding, key: key)
+            }
+        case .pkcs1v15Digest:
+            return try key.signature(forUnsafeUncheckedUnpaddedBlock: pkcs1v15Block(data, modulusByteCount: modulusByteCount))
+        case .raw:
+            return try key.signature(forUnsafeUncheckedUnpaddedBlock: leftPadded(data, to: modulusByteCount))
+        }
+    }
+
+    static func isValid(
+        _ scheme: SecKeyAlgorithm.Scheme, _ data: Data, signature: _RSA.Signing.RSASignature,
+        key: _RSA.Signing.PublicKey
+    ) -> Bool {
+        let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
+        switch scheme {
+        case let .hashed(input, padding, hash):
+            let padding = rsaPadding(padding)
+            switch hash {
+            case .sha1: return Self.isValid(Insecure.SHA1.self, input, data, padding, signature: signature, key: key)
+            case .sha224: return Self.isValid(SHA224.self, input, data, padding, signature: signature, key: key)
+            case .sha256: return Self.isValid(SHA256.self, input, data, padding, signature: signature, key: key)
+            case .sha384: return Self.isValid(SHA384.self, input, data, padding, signature: signature, key: key)
+            case .sha512: return Self.isValid(SHA512.self, input, data, padding, signature: signature, key: key)
+            }
+        case .pkcs1v15Digest:
+            return key.isValidSignature(signature, forUnsafeUncheckedPKCS1v1_5Payload: data)
+        case .raw:
+            return data.first.map { $0 != 0 } ?? false
+                && key.isValidSignature(signature, forUnsafeUncheckedUnpaddedBlock: leftPadded(data, to: modulusByteCount))
+        }
+    }
+
+    static func leftPadded(_ data: Data, to byteCount: Int) -> Data {
+        Data(repeating: 0, count: max(byteCount - data.count, 0)) + data
+    }
+
+    static func pkcs1v15Block(_ payload: Data, modulusByteCount: Int) throws -> Data {
+        guard !payload.isEmpty, payload.count + pkcs1v15BlockOverhead <= modulusByteCount else {
+            throw CryptoKitError.incorrectParameterSize
+        }
+        let fillByteCount = modulusByteCount - pkcs1v15BlockPrefix.count - 1 - payload.count
+        return Data(pkcs1v15BlockPrefix) + Data(repeating: pkcs1v15BlockFill, count: fillByteCount)
+            + Data([pkcs1v15BlockSeparator]) + payload
+    }
+}
+
 public func SecKeyCreateSignature(
     _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ dataToSign: CFData,
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> CFData? {
     guard let scheme = scheme(algorithm, error: error) else { return nil }
-    guard case let .privateKey(privateKey) = key.material else {
-        report(errSecParam, to: error)
-        return nil
-    }
-    let padding = rsaPadding(scheme.padding)
-    let signature: _RSA.Signing.RSASignature?
-    switch scheme.hash {
-    case .sha1: signature = try? privateKey.signature(for: Insecure.SHA1.hash(data: dataToSign), padding: padding)
-    case .sha256: signature = try? privateKey.signature(for: SHA256.hash(data: dataToSign), padding: padding)
-    case .sha384: signature = try? privateKey.signature(for: SHA384.hash(data: dataToSign), padding: padding)
-    case .sha512: signature = try? privateKey.signature(for: SHA512.hash(data: dataToSign), padding: padding)
-    }
-    guard let signature else {
+    guard case let .privateKey(privateKey) = key.material,
+          let signature = try? Operation.sign(scheme, dataToSign, key: privateKey) else {
         report(errSecParam, to: error)
         return nil
     }
@@ -284,19 +398,14 @@ public func SecKeyVerifySignature(
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> Bool {
     guard let scheme = scheme(algorithm, error: error) else { return false }
-    let signature = _RSA.Signing.RSASignature(rawRepresentation: signature)
-    let padding = rsaPadding(scheme.padding)
     let verified: Bool
     switch key.material {
     case .privateKey:
         verified = false
     case let .publicKey(publicKey):
-        switch scheme.hash {
-        case .sha1: verified = publicKey.isValidSignature(signature, for: Insecure.SHA1.hash(data: signedData), padding: padding)
-        case .sha256: verified = publicKey.isValidSignature(signature, for: SHA256.hash(data: signedData), padding: padding)
-        case .sha384: verified = publicKey.isValidSignature(signature, for: SHA384.hash(data: signedData), padding: padding)
-        case .sha512: verified = publicKey.isValidSignature(signature, for: SHA512.hash(data: signedData), padding: padding)
-        }
+        verified = Operation.isValid(
+            scheme, signedData, signature: _RSA.Signing.RSASignature(rawRepresentation: signature), key: publicKey
+        )
     }
     if !verified { report(errSecVerifyFailed, to: error) }
     return verified
