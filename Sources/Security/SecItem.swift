@@ -20,6 +20,7 @@ public let errSecUnimplemented: OSStatus = -4
 public let errSecParam: OSStatus = -50
 public let errSecDuplicateItem: OSStatus = -25299
 public let errSecItemNotFound: OSStatus = -25300
+public let errSecDecode: OSStatus = -26275
 
 public let kSecClass = "class" as CFString
 public let kSecClassGenericPassword = "genp" as CFString
@@ -96,9 +97,12 @@ public func SecItemUpdate(_ query: CFDictionary, _ attributesToUpdate: CFDiction
 
 @discardableResult
 public func SecItemCopyMatching(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
-    if query[kSecReturnAttributes] as? Bool == true {
-        guard query[kSecReturnData] as? Bool != true else { return errSecUnimplemented }
-        return copyAttributes(query, result)
+    let returnsAttributes = query[kSecReturnAttributes] as? Bool == true
+    let returnsData = query[kSecReturnData] as? Bool == true
+    let returnsAll = (query[kSecMatchLimit] as? String) == kSecMatchLimitAll
+    if returnsAttributes || (returnsData && returnsAll) {
+        return copyList(query, returnsAttributes: returnsAttributes, returnsData: returnsData,
+                        returnsAll: returnsAll, result)
     }
     guard let item = Query(query) else { return errSecParam }
     guard let secret = lookup(item) else { return errSecItemNotFound }
@@ -106,32 +110,66 @@ public func SecItemCopyMatching(_ query: CFDictionary, _ result: UnsafeMutablePo
     return errSecSuccess
 }
 
-/// Attributes only: Secret Service search returns each item's attributes and
-/// label without decrypting its secret, and a locked collection is listed
-/// without being unlocked, so no prompt appears. One item is a dictionary,
-/// `kSecMatchLimitAll` an array of them, as on Apple platforms.
-private func copyAttributes(_ query: CFDictionary, _ result: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus {
+/// Secret Service search returns each item's attributes and label without
+/// decrypting its secret, and a locked collection is listed without being
+/// unlocked, so no prompt appears. Secrets are loaded, unlocking the
+/// collection as Secret Service requires, only when the query asks for data.
+/// Result shapes are Apple's: one item is a dictionary or a secret,
+/// `kSecMatchLimitAll` an array of them; attributes with data put the secret
+/// under `kSecValueData`.
+private func copyList(
+    _ query: CFDictionary, returnsAttributes: Bool, returnsData: Bool, returnsAll: Bool,
+    _ result: UnsafeMutablePointer<CFTypeRef?>?
+) -> OSStatus {
     guard let filter = AttributeFilter(query) else { return errSecParam }
     var error: UnsafeMutablePointer<GError>?
-    let items = swift_openui_secret_list(filter.service, filter.account, filter.accessGroup, &error)
+    let items = swift_openui_secret_list(
+        filter.service, filter.account, filter.accessGroup, returnsData ? 1 : 0, &error
+    )
     if let error {
         g_error_free(error)
         return errSecUnimplemented
     }
     defer { swift_openui_secret_list_free(items) }
-    var rows: [[String: Any]] = []
+    var elements: [Any] = []
     var node = items
     while let current = node {
-        rows.append(attributes(of: current.pointee.data.assumingMemoryBound(to: SecretItem.self)))
+        let item = current.pointee.data.assumingMemoryBound(to: SecretItem.self)
+        var secret: SecureBytes?
+        if returnsData {
+            guard let loaded = loadedSecret(of: item) else { return errSecDecode }
+            secret = loaded
+        }
+        switch (returnsAttributes, secret) {
+        case let (true, secret):
+            var row = attributes(of: item)
+            row[kSecValueData] = secret
+            elements.append(row)
+        case let (false, secret?):
+            elements.append(secret)
+        case (false, nil):
+            break
+        }
         node = current.pointee.next
     }
-    guard let first = rows.first else { return errSecItemNotFound }
-    if (query[kSecMatchLimit] as? String) == kSecMatchLimitAll {
-        result?.pointee = NSArray(array: rows)
+    guard let first = elements.first else { return errSecItemNotFound }
+    if returnsAll {
+        result?.pointee = NSArray(array: elements)
+    } else if let row = first as? [String: Any] {
+        result?.pointee = NSDictionary(dictionary: row)
     } else {
-        result?.pointee = NSDictionary(dictionary: first)
+        result?.pointee = first as? SecureBytes
     }
     return errSecSuccess
+}
+
+private func loadedSecret(of item: UnsafeMutablePointer<SecretItem>) -> SecureBytes? {
+    guard let value = swift_openui_secret_item_secret(item) else { return nil }
+    // secret_value_unref wipes the value before freeing it.
+    defer { secret_value_unref(value) }
+    var length = 0
+    guard let text = secret_value_get(value, &length) else { return nil }
+    return decodeBase64(text, length: length)
 }
 
 private func attributes(of item: UnsafeMutablePointer<SecretItem>) -> [String: Any] {
@@ -173,7 +211,11 @@ private func lookup(_ query: Query) -> SecureBytes? {
     }
     // secret_password_free wipes the password before freeing it.
     defer { secret_password_free(password) }
-    let encodedLength = strlen(password)
+    return decodeBase64(password, length: strlen(password))
+}
+
+/// Decodes base64 straight from libsecret's buffer into a libsodium allocation.
+private func decodeBase64(_ password: UnsafePointer<CChar>, length encodedLength: Int) -> SecureBytes? {
     guard encodedLength % 4 == 0 else { return nil }
     let equals = CChar(UInt8(ascii: "="))
     var padding = 0

@@ -109,4 +109,60 @@ final class SecretServiceTests: XCTestCase {
         try save(vault, accounts: ["a"])
         XCTAssertEqual(try vault.load(account: "a")?.unsafeUnprotectedString(), "secret-of-a")
     }
+
+    private func copy(_ query: [CFString: Any]) -> (OSStatus, CFTypeRef?) {
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return (status, result)
+    }
+
+    func testAttributesWithDataForOneItemReturnsADictionaryHoldingTheSecret() throws {
+        let service = uniqueService()
+        try save(PlatformCredentialVault(service: service), accounts: ["a", "b"])
+        let (status, result) = copy([
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "b",
+            kSecReturnAttributes: true, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
+        ])
+        XCTAssertEqual(status, errSecSuccess)
+        let row = try XCTUnwrap(result as? [String: Any])
+        XCTAssertEqual(row[kSecAttrAccount] as? String, "b")
+        XCTAssertEqual((row[kSecValueData] as? SecureBytes)?.unsafeUnprotectedString(), "secret-of-b")
+    }
+
+    func testAttributesWithDataForAllItemsReturnsEveryRowWithItsSecret() throws {
+        let service = uniqueService()
+        try save(PlatformCredentialVault(service: service), accounts: ["a", "b", "c"])
+        let (status, result) = copy([
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+            kSecReturnAttributes: true, kSecReturnData: true, kSecMatchLimit: kSecMatchLimitAll,
+        ])
+        XCTAssertEqual(status, errSecSuccess)
+        let rows = try XCTUnwrap(result as? [[String: Any]])
+        let secrets = Dictionary(uniqueKeysWithValues: try rows.map { row in
+            (try XCTUnwrap(row[kSecAttrAccount] as? String),
+             try XCTUnwrap((row[kSecValueData] as? SecureBytes)?.unsafeUnprotectedString()))
+        })
+        XCTAssertEqual(secrets, ["a": "secret-of-a", "b": "secret-of-b", "c": "secret-of-c"])
+    }
+
+    func testDataForAllItemsReturnsTheSecretsOnly() throws {
+        let service = uniqueService()
+        try save(PlatformCredentialVault(service: service), accounts: ["a", "b"])
+        let (status, result) = copy([
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+            kSecReturnData: true, kSecMatchLimit: kSecMatchLimitAll,
+        ])
+        XCTAssertEqual(status, errSecSuccess)
+        let secrets = try XCTUnwrap(result as? [SecureBytes]).map { $0.unsafeUnprotectedString() }.sorted()
+        XCTAssertEqual(secrets, ["secret-of-a", "secret-of-b"])
+    }
+
+    func testDataForAllItemsWithoutMatchesIsNotFound() {
+        let (status, result) = copy([
+            kSecClass: kSecClassGenericPassword, kSecAttrService: uniqueService(),
+            kSecReturnData: true, kSecMatchLimit: kSecMatchLimitAll,
+        ])
+        XCTAssertEqual(status, errSecItemNotFound)
+        XCTAssertNil(result)
+    }
 }
