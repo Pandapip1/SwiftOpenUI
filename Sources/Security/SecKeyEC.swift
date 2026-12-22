@@ -149,6 +149,8 @@ enum ECPrivateKey {
 }
 
 enum ECCurveSize {
+    static let unspecified = 0
+    static let defaultSize = 256
     static let p256 = 256
     static let p384 = 384
     static let p521 = 521
@@ -295,7 +297,8 @@ func ecKey(
 func ecRandomKey(
     _ parameters: CFDictionary, _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> SecKey? {
-    guard let bits = parameters[kSecAttrKeySizeInBits] as? Int, let key = ECPrivateKey(bitCount: bits) else {
+    guard let requested = parameters[kSecAttrKeySizeInBits] as? Int,
+          let key = ECPrivateKey(bitCount: requested == ECCurveSize.unspecified ? ECCurveSize.defaultSize : requested) else {
         report(errSecParam, to: error)
         return nil
     }

@@ -86,6 +86,13 @@ final class SecKeyECTests: XCTestCase {
         }
     }
 
+    func testRandomKeyOfSizeZeroIsP256() throws {
+        var error: Unmanaged<CFError>?
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 0]
+        let key = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, &error))
+        XCTAssertEqual((SecKeyCopyAttributes(key) as? [String: Any])?[kSecAttrKeySizeInBits as String] as? Int, Self.curves[0].bits)
+    }
+
     func testKeyDataMustBeExactUncompressedX963() throws {
         for curve in Self.curves {
             let privateData = try fixture("ec-\(curve.bits).private")
