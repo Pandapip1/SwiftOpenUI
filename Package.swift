@@ -163,6 +163,8 @@ targets += [
     ),
     // Logger and OSSignposter, writing to the systemd journal and stderr.
     .target(name: "os", path: "Sources/os"),
+    // ProxyConfiguration and NWEndpoint, the types URL loading and WebKit take for proxies.
+    .target(name: "Network", path: "Sources/Network"),
     // MXMetricManager, delivering crashes recorded by systemd-coredump.
     .target(name: "MetricKit", path: "Sources/MetricKit"),
     .testTarget(name: "OSCompatTests", dependencies: ["os", "MetricKit"], path: "Tests/OSCompatTests"),
@@ -170,6 +172,7 @@ targets += [
 #else
 targets += [
     .target(name: "osCompatStub", path: "Sources/osCompatStub"),
+    .target(name: "NetworkCompatStub", path: "Sources/NetworkCompatStub"),
     .target(name: "MetricKitCompatStub", path: "Sources/MetricKitCompatStub"),
     .target(name: "AuthenticationServicesCompatStub", path: "Sources/AuthenticationServicesCompatStub"),
     .target(name: "SecurityCompatStub", path: "Sources/SecurityCompatStub"),
@@ -197,7 +200,7 @@ if !gtkBackendEnabled {
 if gtkWebKitEnabled {
     targets.append(.target(
         name: "WebKit",
-        dependencies: ["SwiftOpenUICore", "PlatformSupport", "CWebKitGTK"],
+        dependencies: ["SwiftOpenUICore", "PlatformSupport", "CWebKitGTK", "Network"],
         path: "Sources/WebKit",
         swiftSettings: gtkSwiftSettings
     ))
@@ -684,6 +687,7 @@ let package = Package(
         p.append(.library(name: "AuthenticationServices", targets: ["AuthenticationServices"]))
         p.append(.library(name: "Security", targets: ["Security"]))
         p.append(.library(name: "os", targets: ["os"]))
+        p.append(.library(name: "Network", targets: ["Network"]))
         p.append(.library(name: "MetricKit", targets: ["MetricKit"]))
         #else
         // Product placeholders let downstream manifests declare platform-
@@ -691,6 +695,7 @@ let package = Package(
         p.append(.library(name: "AuthenticationServices", targets: ["AuthenticationServicesCompatStub"]))
         p.append(.library(name: "Security", targets: ["SecurityCompatStub"]))
         p.append(.library(name: "os", targets: ["osCompatStub"]))
+        p.append(.library(name: "Network", targets: ["NetworkCompatStub"]))
         p.append(.library(name: "MetricKit", targets: ["MetricKitCompatStub"]))
         #endif
         return p

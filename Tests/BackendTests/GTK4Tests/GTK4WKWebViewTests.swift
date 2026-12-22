@@ -2,6 +2,7 @@ import XCTest
 import CGTK
 import CWebKitGTK
 import Foundation
+import Network
 @testable import WebKit
 
 @MainActor
@@ -236,6 +237,45 @@ final class GTK4WKWebViewTests: XCTestCase {
         XCTAssertNotEqual(gtk_is_initialized(), 0, "GTK must be initialized (run under a display)")
     }
 
+    func testDataStoreProxyCarriesEveryRequest() throws {
+        requireGTK()
+        let proxy = try LoopbackProxy(answer: "<script>window.webkit.messageHandlers.probe.postMessage('proxied')</script>")
+        defer { proxy.stop() }
+        let recorder = Recorder()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore.proxyConfigurations = [proxyConfiguration(port: proxy.port)]
+        configuration.userContentController.add(recorder, name: "probe")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.load(URLRequest(url: URL(string: "http://through-proxy.invalid/page?q=1")!))
+        spin { !recorder.messages.isEmpty }
+        XCTAssertEqual(recorder.messages.first as? String, "proxied")
+        XCTAssertEqual(proxy.requestLines.first, "GET http://through-proxy.invalid/page?q=1 HTTP/1.1")
+    }
+
+    func testDataStoreProxyFailsClosed() throws {
+        requireGTK()
+        let closedPort = try LoopbackProxy.unusedPort()
+        let recorder = Recorder()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore.proxyConfigurations = [proxyConfiguration(port: closedPort)]
+        configuration.userContentController.add(recorder, name: "probe")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = recorder
+        webView.load(URLRequest(url: URL(string: "http://example.com/")!))
+        spin { !recorder.provisionalFailures.isEmpty }
+        XCTAssertEqual(recorder.finished, 0)
+        XCTAssertTrue(recorder.messages.isEmpty)
+    }
+
+    private func proxyConfiguration(port: UInt16) -> ProxyConfiguration {
+        var configuration = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!), tlsOptions: nil)
+        configuration.allowFailover = false
+        configuration.excludedDomains = []
+        return configuration
+    }
+
     private func page(_ html: String) -> URL {
         URL(string: "data:text/html;charset=utf-8," + html.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)!
     }
@@ -322,5 +362,73 @@ private final class Recorder: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         let created = WKWebView(frame: .zero, configuration: configuration)
         opened.append(created)
         return created
+    }
+}
+
+private final class LoopbackProxy: @unchecked Sendable {
+    let port: UInt16
+    private let socketFD: Int32
+    private let lock = NSLock()
+    private var lines: [String] = []
+    private let answer: String
+
+    var requestLines: [String] { lock.withLock { lines } }
+
+    init(answer: String) throws {
+        self.answer = answer
+        (socketFD, port) = try Self.listen()
+        let thread = Thread { [weak self] in self?.acceptLoop() }
+        thread.start()
+    }
+
+    static func unusedPort() throws -> UInt16 {
+        let (fd, port) = try listen()
+        close(fd)
+        return port
+    }
+
+    private static func listen() throws -> (Int32, UInt16) {
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        guard fd >= 0 else { throw URLError(.cannotConnectToHost) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, Glibc.listen(fd, SOMAXCONN) == 0 else { close(fd); throw URLError(.cannotConnectToHost) }
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        return (fd, UInt16(bigEndian: address.sin_port))
+    }
+
+    func stop() {
+        shutdown(socketFD, Int32(SHUT_RDWR))
+        close(socketFD)
+    }
+
+    private func acceptLoop() {
+        while true {
+            let client = accept(socketFD, nil, nil)
+            guard client >= 0 else { return }
+            serve(client)
+        }
+    }
+
+    private func serve(_ client: Int32) {
+        defer { close(client) }
+        var received = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while received.range(of: Data("\r\n\r\n".utf8)) == nil {
+            let count = read(client, &buffer, buffer.count)
+            guard count > 0 else { return }
+            received.append(buffer, count: count)
+        }
+        let line = String(decoding: received, as: UTF8.self).components(separatedBy: "\r\n")[0]
+        lock.withLock { lines.append(line) }
+        let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(answer.utf8.count)\r\nConnection: close\r\n\r\n\(answer)"
+        _ = response.withCString { write(client, $0, strlen($0)) }
     }
 }

@@ -305,3 +305,15 @@ static inline void swift_openui_wk_filter_store_save(
     webkit_user_content_filter_store_save(store, identifier, bytes, NULL, swift_openui_wk_filter_saved, items);
     g_bytes_unref(bytes);
 }
+
+static inline void swift_openui_wk_session_use_proxy(
+    WebKitNetworkSession *session, const char *uri, const char *const *ignore_hosts
+) {
+    WebKitNetworkProxySettings *settings = webkit_network_proxy_settings_new(uri, ignore_hosts);
+    webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, settings);
+    webkit_network_proxy_settings_free(settings);
+}
+
+static inline void swift_openui_wk_session_use_system_proxy(WebKitNetworkSession *session) {
+    webkit_network_session_set_proxy_settings(session, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, NULL);
+}

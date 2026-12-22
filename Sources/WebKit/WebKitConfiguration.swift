@@ -1,5 +1,6 @@
 import CWebKitGTK
 import Foundation
+import Network
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -33,6 +34,22 @@ public final class WKWebsiteDataStore: @unchecked Sendable {
     }
 
     isolated deinit { g_object_unref(gpointer(networkSession)) }
+
+    public var proxyConfigurations: [ProxyConfiguration] = [] {
+        didSet { applyProxyConfigurations() }
+    }
+
+    private func applyProxyConfigurations() {
+        guard let configuration = proxyConfigurations.first else {
+            return swift_openui_wk_session_use_system_proxy(networkSession)
+        }
+        precondition(proxyConfigurations.count == 1, "WebKitGTK takes one proxy per data store")
+        precondition(!configuration.allowFailover, "WebKitGTK cannot fail over from a proxy to a direct connection")
+        let uri = "http://\(configuration.httpCONNECTProxy.debugDescription)"
+        let excluded = configuration.excludedDomains.map { UnsafePointer(strdup($0)) } + [nil]
+        defer { for pointer in excluded { free(UnsafeMutablePointer(mutating: pointer)) } }
+        swift_openui_wk_session_use_proxy(networkSession, uri, excluded)
+    }
     public static func `default`() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: true) }
     public static func nonPersistent() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: false) }
 }
