@@ -241,4 +241,32 @@ final class SecKeyECTests: XCTestCase {
         XCTAssertTrue(SecKeyIsAlgorithmSupported(privateKey, .keyExchange, .ecdhKeyExchangeStandard))
         XCTAssertFalse(SecKeyIsAlgorithmSupported(publicKey, .keyExchange, .ecdhKeyExchangeStandard))
     }
+
+    func testRFC4754VariantsHashMessagesOrTakeDigests() throws {
+        let message = try fixture("message.txt")
+        let variants: [(String, SecKeyAlgorithm, SecKeyAlgorithm)] = [
+            ("sha1", .ecdsaSignatureMessageRFC4754SHA1, .ecdsaSignatureDigestRFC4754SHA1),
+            ("sha224", .ecdsaSignatureMessageRFC4754SHA224, .ecdsaSignatureDigestRFC4754SHA224),
+            ("sha256", .ecdsaSignatureMessageRFC4754SHA256, .ecdsaSignatureDigestRFC4754SHA256),
+            ("sha384", .ecdsaSignatureMessageRFC4754SHA384, .ecdsaSignatureDigestRFC4754SHA384),
+            ("sha512", .ecdsaSignatureMessageRFC4754SHA512, .ecdsaSignatureDigestRFC4754SHA512),
+        ]
+        for curve in Self.curves {
+            var error: Unmanaged<CFError>?
+            let privateKey = try XCTUnwrap(key(try fixture("ec-\(curve.bits).private"), isPrivate: true, error: &error))
+            let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(privateKey))
+            for (name, ofMessage, ofDigest) in variants {
+                let raw = try fixture("ec-\(curve.bits).\(name).raw.sig")
+                let digest = try fixture("message.\(name).digest")
+                let label = "\(curve.bits) \(name)"
+                XCTAssertTrue(SecKeyVerifySignature(publicKey, ofMessage, message as CFData, raw as CFData, &error), label)
+                XCTAssertTrue(SecKeyVerifySignature(publicKey, ofDigest, digest as CFData, raw as CFData, &error), label)
+                XCTAssertTrue(SecKeyVerifySignature(publicKey, .ecdsaSignatureDigestRFC4754, digest as CFData, raw as CFData, &error), label)
+                let signed = try XCTUnwrap(SecKeyCreateSignature(privateKey, ofMessage, message as CFData, &error) as Data?, label)
+                XCTAssertEqual(signed.count, 2 * curve.sharedSecretByteCount, label)
+                XCTAssertTrue(SecKeyVerifySignature(publicKey, ofDigest, digest as CFData, signed as CFData, &error), label)
+                XCTAssertTrue(SecKeyIsAlgorithmSupported(privateKey, .sign, ofMessage), label)
+            }
+        }
+    }
 }

@@ -187,7 +187,7 @@ public struct SecKeyKeyExchangeParameter: Hashable, Sendable {
 
 extension SecKeyAlgorithm {
     enum ECDSAScheme {
-        case rfc4754
+        case rfc4754(SecKeyAlgorithm.Input, SecKeyAlgorithm.Hash?)
         case x962(SecKeyAlgorithm.Input, SecKeyAlgorithm.Hash?)
     }
 
@@ -200,9 +200,11 @@ extension SecKeyAlgorithm {
 
     var keyExchangeScheme: KeyExchangeScheme? { Self.keyExchangeSchemes[self] }
 
-    private static func makeECDSA(_ input: SecKeyAlgorithm.Input, _ hash: SecKeyAlgorithm.Hash?) -> SecKeyAlgorithm {
+    private static func makeECDSA(
+        _ format: String, _ input: SecKeyAlgorithm.Input, _ hash: SecKeyAlgorithm.Hash?
+    ) -> SecKeyAlgorithm {
         let kind = input == .message ? "message" : "digest"
-        return SecKeyAlgorithm(rawValue: "algid:sign:ECDSA:\(kind)-X962" + (hash.map { ":\($0.name)" } ?? ""))
+        return SecKeyAlgorithm(rawValue: "algid:sign:ECDSA:\(kind)-\(format)" + (hash.map { ":\($0.name)" } ?? ""))
     }
 
     private static func makeKeyExchange(cofactor: Bool, _ hash: SecKeyAlgorithm.Hash?) -> SecKeyAlgorithm {
@@ -213,12 +215,15 @@ extension SecKeyAlgorithm {
 
     private static let ecdsaSchemes: [SecKeyAlgorithm: ECDSAScheme] = {
         var schemes: [SecKeyAlgorithm: ECDSAScheme] = [
-            ecdsaSignatureRFC4754: .rfc4754,
+            ecdsaSignatureRFC4754: .rfc4754(.digest, nil),
+            ecdsaSignatureDigestRFC4754: .rfc4754(.digest, nil),
             ecdsaSignatureDigestX962: .x962(.digest, nil),
         ]
         for hash in SecKeyAlgorithm.Hash.allCases {
-            schemes[makeECDSA(.digest, hash)] = .x962(.digest, hash)
-            schemes[makeECDSA(.message, hash)] = .x962(.message, hash)
+            schemes[makeECDSA("X962", .digest, hash)] = .x962(.digest, hash)
+            schemes[makeECDSA("X962", .message, hash)] = .x962(.message, hash)
+            schemes[makeECDSA("RFC4754", .digest, hash)] = .rfc4754(.digest, hash)
+            schemes[makeECDSA("RFC4754", .message, hash)] = .rfc4754(.message, hash)
         }
         return schemes
     }()
@@ -236,17 +241,29 @@ extension SecKeyAlgorithm {
     }()
 
     public static let ecdsaSignatureRFC4754 = SecKeyAlgorithm(rawValue: "algid:sign:ECDSA:RFC4754")
-    public static let ecdsaSignatureDigestX962 = makeECDSA(.digest, nil)
-    public static let ecdsaSignatureDigestX962SHA1 = makeECDSA(.digest, .sha1)
-    public static let ecdsaSignatureDigestX962SHA224 = makeECDSA(.digest, .sha224)
-    public static let ecdsaSignatureDigestX962SHA256 = makeECDSA(.digest, .sha256)
-    public static let ecdsaSignatureDigestX962SHA384 = makeECDSA(.digest, .sha384)
-    public static let ecdsaSignatureDigestX962SHA512 = makeECDSA(.digest, .sha512)
-    public static let ecdsaSignatureMessageX962SHA1 = makeECDSA(.message, .sha1)
-    public static let ecdsaSignatureMessageX962SHA224 = makeECDSA(.message, .sha224)
-    public static let ecdsaSignatureMessageX962SHA256 = makeECDSA(.message, .sha256)
-    public static let ecdsaSignatureMessageX962SHA384 = makeECDSA(.message, .sha384)
-    public static let ecdsaSignatureMessageX962SHA512 = makeECDSA(.message, .sha512)
+    public static let ecdsaSignatureDigestX962 = makeECDSA("X962", .digest, nil)
+    public static let ecdsaSignatureDigestX962SHA1 = makeECDSA("X962", .digest, .sha1)
+    public static let ecdsaSignatureDigestX962SHA224 = makeECDSA("X962", .digest, .sha224)
+    public static let ecdsaSignatureDigestX962SHA256 = makeECDSA("X962", .digest, .sha256)
+    public static let ecdsaSignatureDigestX962SHA384 = makeECDSA("X962", .digest, .sha384)
+    public static let ecdsaSignatureDigestX962SHA512 = makeECDSA("X962", .digest, .sha512)
+    public static let ecdsaSignatureMessageX962SHA1 = makeECDSA("X962", .message, .sha1)
+    public static let ecdsaSignatureMessageX962SHA224 = makeECDSA("X962", .message, .sha224)
+    public static let ecdsaSignatureMessageX962SHA256 = makeECDSA("X962", .message, .sha256)
+    public static let ecdsaSignatureMessageX962SHA384 = makeECDSA("X962", .message, .sha384)
+    public static let ecdsaSignatureMessageX962SHA512 = makeECDSA("X962", .message, .sha512)
+
+    public static let ecdsaSignatureDigestRFC4754 = makeECDSA("RFC4754", .digest, nil)
+    public static let ecdsaSignatureDigestRFC4754SHA1 = makeECDSA("RFC4754", .digest, .sha1)
+    public static let ecdsaSignatureDigestRFC4754SHA224 = makeECDSA("RFC4754", .digest, .sha224)
+    public static let ecdsaSignatureDigestRFC4754SHA256 = makeECDSA("RFC4754", .digest, .sha256)
+    public static let ecdsaSignatureDigestRFC4754SHA384 = makeECDSA("RFC4754", .digest, .sha384)
+    public static let ecdsaSignatureDigestRFC4754SHA512 = makeECDSA("RFC4754", .digest, .sha512)
+    public static let ecdsaSignatureMessageRFC4754SHA1 = makeECDSA("RFC4754", .message, .sha1)
+    public static let ecdsaSignatureMessageRFC4754SHA224 = makeECDSA("RFC4754", .message, .sha224)
+    public static let ecdsaSignatureMessageRFC4754SHA256 = makeECDSA("RFC4754", .message, .sha256)
+    public static let ecdsaSignatureMessageRFC4754SHA384 = makeECDSA("RFC4754", .message, .sha384)
+    public static let ecdsaSignatureMessageRFC4754SHA512 = makeECDSA("RFC4754", .message, .sha512)
 
     public static let ecdhKeyExchangeStandard = SecKeyAlgorithm(rawValue: "algid:keyexchange:ECDH")
     public static let ecdhKeyExchangeCofactor = SecKeyAlgorithm(rawValue: "algid:keyexchange:ECDHC")
@@ -288,17 +305,20 @@ func ecRandomKey(
 private func digest(
     _ scheme: SecKeyAlgorithm.ECDSAScheme, _ data: Data
 ) -> PrehashedDigest {
+    let input: SecKeyAlgorithm.Input
+    let hash: SecKeyAlgorithm.Hash?
     switch scheme {
-    case .rfc4754, .x962(.digest, _): PrehashedDigest(data)
-    case let .x962(.message, hash?):
-        switch hash {
-        case .sha1: PrehashedDigest(Data(Insecure.SHA1.hash(data: data)))
-        case .sha224: PrehashedDigest(Data(SHA224.hash(data: data)))
-        case .sha256: PrehashedDigest(Data(SHA256.hash(data: data)))
-        case .sha384: PrehashedDigest(Data(SHA384.hash(data: data)))
-        case .sha512: PrehashedDigest(Data(SHA512.hash(data: data)))
-        }
-    case .x962(.message, nil): PrehashedDigest(data)
+    case let .rfc4754(scheme, scheme2), let .x962(scheme, scheme2):
+        input = scheme
+        hash = scheme2
+    }
+    guard input == .message, let hash else { return PrehashedDigest(data) }
+    switch hash {
+    case .sha1: return PrehashedDigest(Data(Insecure.SHA1.hash(data: data)))
+    case .sha224: return PrehashedDigest(Data(SHA224.hash(data: data)))
+    case .sha256: return PrehashedDigest(Data(SHA256.hash(data: data)))
+    case .sha384: return PrehashedDigest(Data(SHA384.hash(data: data)))
+    case .sha512: return PrehashedDigest(Data(SHA512.hash(data: data)))
     }
 }
 

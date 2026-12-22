@@ -501,4 +501,86 @@ final class SecKeyTests: XCTestCase {
         }
         XCTAssertNil(SecKeyCreateEncryptedData(publicKey, .rsaSignatureRaw, Self.encryptedMessage as CFData, &error))
     }
+
+    private struct AttributeExpectation {
+        let name: String
+        let keyData: String
+        let isPrivate: Bool
+        let isEC: Bool
+        let bits: Int
+        let blockByteCount: Int
+        let canDecrypt: Bool
+        let canEncrypt: Bool
+        let canDerive: Bool
+        let canSign: Bool
+        let canVerify: Bool
+        let canWrap: Bool
+        let publicKeyData: String
+    }
+
+    private static let publicKeyLabels: [String: String] = [
+        "key-a.public-pkcs1.der": "1bfdb9bbc7710dd7b3a2054222e381a746b026e2",
+        "key-c.public-pkcs1.der": "f4be7d2a062b6ff79ec5f13ae7ba1e4385d0d684",
+        "ec-256.public": "b7a462aa6add0c4517c34b36cb7a95faa1e92d69",
+        "ec-384.public": "b0d7935fd38312afdc95b2dac77e1969c0b93746",
+        "ec-521.public": "a923c5974dca92adee01593e85b526875d266a55",
+    ]
+
+    private static let attributeExpectations = [
+        AttributeExpectation(name: "rsa private", keyData: "key-a.private-pkcs1.der", isPrivate: true, isEC: false, bits: 2048,
+                             blockByteCount: 256, canDecrypt: true, canEncrypt: false, canDerive: false, canSign: true, canVerify: false, canWrap: false, publicKeyData: "key-a.public-pkcs1.der"),
+        AttributeExpectation(name: "rsa public", keyData: "key-a.public-pkcs1.der", isPrivate: false, isEC: false, bits: 2048,
+                             blockByteCount: 256, canDecrypt: true, canEncrypt: true, canDerive: false, canSign: false, canVerify: true, canWrap: true, publicKeyData: "key-a.public-pkcs1.der"),
+        AttributeExpectation(name: "rsa 1024 public", keyData: "key-c.public-pkcs1.der", isPrivate: false, isEC: false, bits: 1024,
+                             blockByteCount: 128, canDecrypt: true, canEncrypt: true, canDerive: false, canSign: false, canVerify: true, canWrap: true, publicKeyData: "key-c.public-pkcs1.der"),
+        AttributeExpectation(name: "ec 256 private", keyData: "ec-256.private", isPrivate: true, isEC: true, bits: 256,
+                             blockByteCount: 32, canDecrypt: true, canEncrypt: false, canDerive: true, canSign: true, canVerify: false, canWrap: false, publicKeyData: "ec-256.public"),
+        AttributeExpectation(name: "ec 384 public", keyData: "ec-384.public", isPrivate: false, isEC: true, bits: 384,
+                             blockByteCount: 48, canDecrypt: false, canEncrypt: true, canDerive: false, canSign: false, canVerify: true, canWrap: true, publicKeyData: "ec-384.public"),
+        AttributeExpectation(name: "ec 521 private", keyData: "ec-521.private", isPrivate: true, isEC: true, bits: 521,
+                             blockByteCount: 66, canDecrypt: true, canEncrypt: false, canDerive: true, canSign: true, canVerify: false, canWrap: false, publicKeyData: "ec-521.public"),
+    ]
+
+    func testKeysReportBlockSizeAndAttributes() throws {
+        for expectation in Self.attributeExpectations {
+            var error: Unmanaged<CFError>?
+            let attributes: [CFString: Any] = [
+                kSecAttrKeyType: expectation.isEC ? kSecAttrKeyTypeECSECPrimeRandom : kSecAttrKeyTypeRSA,
+                kSecAttrKeyClass: expectation.isPrivate ? kSecAttrKeyClassPrivate : kSecAttrKeyClassPublic,
+            ]
+            let keyData = try fixture(expectation.keyData)
+            let key = try XCTUnwrap(SecKeyCreateWithData(keyData as CFData, attributes as CFDictionary, &error), expectation.name)
+            XCTAssertEqual(SecKeyGetBlockSize(key), expectation.blockByteCount, expectation.name)
+            let reported = try XCTUnwrap(SecKeyCopyAttributes(key) as? [String: Any], expectation.name)
+            XCTAssertEqual(reported[kSecClass as String] as? String, kSecClassKey as String, expectation.name)
+            XCTAssertEqual(reported[kSecAttrKeyType as String] as? String, (expectation.isEC ? kSecAttrKeyTypeECSECPrimeRandom : kSecAttrKeyTypeRSA) as String)
+            XCTAssertEqual(reported[kSecAttrKeyClass as String] as? String, (expectation.isPrivate ? kSecAttrKeyClassPrivate : kSecAttrKeyClassPublic) as String)
+            XCTAssertEqual(reported[kSecAttrKeySizeInBits as String] as? Int, expectation.bits, expectation.name)
+            XCTAssertEqual(reported[kSecAttrEffectiveKeySize as String] as? Int, expectation.bits, expectation.name)
+            let expectedFlags: [(CFString, Bool)] = [
+                (kSecAttrCanDecrypt, expectation.canDecrypt), (kSecAttrCanEncrypt, expectation.canEncrypt),
+                (kSecAttrCanDerive, expectation.canDerive), (kSecAttrCanSign, expectation.canSign),
+                (kSecAttrCanVerify, expectation.canVerify), (kSecAttrCanWrap, expectation.canWrap),
+                (kSecAttrCanUnwrap, expectation.isPrivate), (kSecAttrIsExtractable, true), (kSecAttrIsSensitive, false),
+            ]
+            for (name, expected) in expectedFlags {
+                XCTAssertEqual(reported[name as String] as? Bool, expected, "\(expectation.name) \(name)")
+            }
+            XCTAssertEqual(reported[kSecValueData as String] as? Data, keyData, expectation.name)
+            let publicRepresentation = try XCTUnwrap(
+                SecKeyCopyExternalRepresentation(try XCTUnwrap(SecKeyCopyPublicKey(key)), &error) as Data?)
+            XCTAssertEqual(publicRepresentation, try fixture(expectation.publicKeyData), expectation.name)
+            XCTAssertEqual(
+                (reported[kSecAttrApplicationLabel as String] as? Data)?.map { String(format: "%02x", $0) }.joined(),
+                Self.publicKeyLabels[expectation.publicKeyData], expectation.name)
+        }
+    }
+
+    func testTypeIDIsStable() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(SecKeyCreateRandomKey([kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary, &error))
+        XCTAssertEqual(SecKeyGetTypeID(), SecKeyGetTypeID())
+        XCTAssertNotEqual(SecKeyGetTypeID(), 0)
+        _ = key
+    }
 }
