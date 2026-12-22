@@ -17,7 +17,7 @@ private final class GTKWebPageBackend: _WebPageBackend {
         self.page = page
     }
 
-    deinit {
+    isolated deinit {
         if let widget {
             for handler in signalHandlers { g_signal_handler_disconnect(gpointer(widget), handler) }
             g_object_unref(gpointer(widget))
