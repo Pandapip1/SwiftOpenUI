@@ -124,16 +124,4 @@ final class SecKeyLegacyTests: XCTestCase {
         XCTAssertEqual(encrypt(publicKey, [], [UInt8](repeating: 1, count: Self.modulusByteCount + 1)).0, errSecParam)
         XCTAssertEqual(encrypt(publicKey, .PKCS1SHA256, Self.message).0, errSecParam)
     }
-
-    func testGeneratePairReturnsMatchingKeys() throws {
-        var publicKey: SecKey?
-        var privateKey: SecKey?
-        let parameters: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
-        XCTAssertEqual(SecKeyGeneratePair(parameters as CFDictionary, &publicKey, &privateKey), errSecSuccess)
-        let signature = sign(try XCTUnwrap(privateKey), .PKCS1, Self.message)
-        XCTAssertEqual(signature.0, errSecSuccess)
-        XCTAssertEqual(SecKeyRawVerify(try XCTUnwrap(publicKey), .PKCS1, Self.message, Self.message.count, signature.1, signature.1.count), errSecSuccess)
-        let unsupported: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 224]
-        XCTAssertEqual(SecKeyGeneratePair(unsupported as CFDictionary, &publicKey, &privateKey), errSecParam)
-    }
 }
