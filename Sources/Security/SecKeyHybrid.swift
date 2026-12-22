@@ -144,26 +144,12 @@ func rsaHybridDecrypt(
     return plaintext
 }
 
-private func derivedKeyMaterial(
-    _ secret: SharedSecret, _ hash: SecKeyAlgorithm.Hash, sharedInfo: Data, byteCount: Int
-) -> Data {
-    let derived: SymmetricKey
-    switch hash {
-    case .sha1: derived = secret.x963DerivedSymmetricKey(using: Insecure.SHA1.self, sharedInfo: sharedInfo, outputByteCount: byteCount)
-    case .sha224: derived = secret.x963DerivedSymmetricKey(using: SHA224.self, sharedInfo: sharedInfo, outputByteCount: byteCount)
-    case .sha256: derived = secret.x963DerivedSymmetricKey(using: SHA256.self, sharedInfo: sharedInfo, outputByteCount: byteCount)
-    case .sha384: derived = secret.x963DerivedSymmetricKey(using: SHA384.self, sharedInfo: sharedInfo, outputByteCount: byteCount)
-    case .sha512: derived = secret.x963DerivedSymmetricKey(using: SHA512.self, sharedInfo: sharedInfo, outputByteCount: byteCount)
-    }
-    return derived.withUnsafeBytes { Data($0) }
-}
-
 private func eciesKeyAndNonce(
-    _ secret: SharedSecret, _ scheme: SecKeyAlgorithm.ECIESScheme, bitCount: Int, ephemeralPublicKey: Data
+    _ secret: Data, _ scheme: SecKeyAlgorithm.ECIESScheme, bitCount: Int, ephemeralPublicKey: Data
 ) -> (SymmetricKey, Data) {
     let keyByteCount = bitCount <= AESGCMLayout.largestSmallECCurveBitCount
         ? AESGCMLayout.smallKeyByteCount : AESGCMLayout.largeKeyByteCount
-    let material = derivedKeyMaterial(
+    let material = x963DerivedKeyMaterial(
         secret, scheme.hash, sharedInfo: ephemeralPublicKey,
         byteCount: keyByteCount + (scheme.variableIV ? AESGCMLayout.nonceByteCount : 0)
     )

@@ -18,7 +18,9 @@ final class SecKeyECTests: XCTestCase {
         }
     }
 
-    private static let curves = [Curve(bits: 256), Curve(bits: 384), Curve(bits: 521)]
+    private static let p256 = Curve(bits: 256)
+
+    private static let curves = [Curve(bits: 192), Curve(bits: 256), Curve(bits: 384), Curve(bits: 521)]
 
     private struct Hashed {
         let name: String
@@ -87,7 +89,7 @@ final class SecKeyECTests: XCTestCase {
     }
 
     func testBlockSizeDependsOnHowTheKeyWasMade() throws {
-        let largestSignatureByteCounts = [256: 72, 384: 104, 521: 141]
+        let largestSignatureByteCounts = [192: 56, 256: 72, 384: 104, 521: 141]
         for curve in Self.curves {
             var error: Unmanaged<CFError>?
             let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: curve.bits]
@@ -113,7 +115,7 @@ final class SecKeyECTests: XCTestCase {
         var error: Unmanaged<CFError>?
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 0]
         let key = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, &error))
-        XCTAssertEqual((SecKeyCopyAttributes(key) as? [String: Any])?[kSecAttrKeySizeInBits as String] as? Int, Self.curves[0].bits)
+        XCTAssertEqual((SecKeyCopyAttributes(key) as? [String: Any])?[kSecAttrKeySizeInBits as String] as? Int, Self.p256.bits)
     }
 
     func testKeyDataMustBeExactUncompressedX963() throws {
@@ -360,12 +362,12 @@ final class SecKeyECTests: XCTestCase {
         let otherCurve = try XCTUnwrap(key(try fixture("ec-384.private"), isPrivate: true, error: &error))
         let ciphertext = try fixture("ec-256.ecies-svar256.ciphertext")
         var tamperedBody = ciphertext
-        tamperedBody[Self.curves[0].publicByteCount] ^= 0x01
+        tamperedBody[Self.p256.publicByteCount] ^= 0x01
         var tamperedTag = ciphertext
         tamperedTag[tamperedTag.count - 1] ^= 0x01
         var tamperedKey = ciphertext
         tamperedKey[1] ^= 0x01
-        let rejected = [tamperedBody, tamperedTag, tamperedKey, Data(ciphertext.prefix(Self.curves[0].publicByteCount)), Data()]
+        let rejected = [tamperedBody, tamperedTag, tamperedKey, Data(ciphertext.prefix(Self.p256.publicByteCount)), Data()]
         for (index, data) in rejected.enumerated() {
             error = nil
             XCTAssertNil(SecKeyCreateDecryptedData(privateKey, .eciesEncryptionStandardVariableIVX963SHA256AESGCM, data as CFData, &error), "\(index)")

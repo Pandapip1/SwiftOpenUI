@@ -3,12 +3,15 @@ import _CryptoExtras
 import Foundation
 
 enum ECPublicKey {
+    case p192(_P192.PublicKey)
     case p256(P256.Signing.PublicKey)
     case p384(P384.Signing.PublicKey)
     case p521(P521.Signing.PublicKey)
 
     init?(x963Representation data: Data) {
-        if let key = try? P256.Signing.PublicKey(x963Representation: data) {
+        if let key = try? _P192.PublicKey(x963Representation: data) {
+            self = .p192(key)
+        } else if let key = try? P256.Signing.PublicKey(x963Representation: data) {
             self = .p256(key)
         } else if let key = try? P384.Signing.PublicKey(x963Representation: data) {
             self = .p384(key)
@@ -21,6 +24,7 @@ enum ECPublicKey {
 
     var x963Representation: Data {
         switch self {
+        case let .p192(key): key.x963Representation
         case let .p256(key): key.x963Representation
         case let .p384(key): key.x963Representation
         case let .p521(key): key.x963Representation
@@ -29,6 +33,13 @@ enum ECPublicKey {
 
     func isValid<D: Digest>(_ signature: Data, format: ECSignatureFormat, for digest: D) -> Bool {
         switch self {
+        case let .p192(key):
+            let parsed: _P192.ECDSASignature?
+            switch format {
+            case .der: parsed = try? _P192.ECDSASignature(derRepresentation: signature)
+            case .raw: parsed = try? _P192.ECDSASignature(rawRepresentation: signature)
+            }
+            return parsed.map { key.isValidSignature($0, for: digest) } ?? false
         case let .p256(key):
             let parsed: P256.Signing.ECDSASignature?
             switch format {
@@ -55,6 +66,7 @@ enum ECPublicKey {
 
     var bitCount: Int {
         switch self {
+        case .p192: ECCurveSize.p192
         case .p256: ECCurveSize.p256
         case .p384: ECCurveSize.p384
         case .p521: ECCurveSize.p521
@@ -63,6 +75,7 @@ enum ECPublicKey {
 
     var keyAgreementKey: ECKeyAgreementPublicKey? {
         switch self {
+        case let .p192(key): .p192(key)
         case let .p256(key): (try? P256.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p256)
         case let .p384(key): (try? P384.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p384)
         case let .p521(key): (try? P521.KeyAgreement.PublicKey(x963Representation: key.x963Representation)).map(ECKeyAgreementPublicKey.p521)
@@ -71,18 +84,22 @@ enum ECPublicKey {
 }
 
 enum ECKeyAgreementPublicKey {
+    case p192(_P192.PublicKey)
     case p256(P256.KeyAgreement.PublicKey)
     case p384(P384.KeyAgreement.PublicKey)
     case p521(P521.KeyAgreement.PublicKey)
 }
 
 enum ECPrivateKey {
+    case p192(_P192.PrivateKey)
     case p256(P256.Signing.PrivateKey)
     case p384(P384.Signing.PrivateKey)
     case p521(P521.Signing.PrivateKey)
 
     init?(x963Representation data: Data) {
-        if let key = try? P256.Signing.PrivateKey(x963Representation: data) {
+        if let key = try? _P192.PrivateKey(x963Representation: data) {
+            self = .p192(key)
+        } else if let key = try? P256.Signing.PrivateKey(x963Representation: data) {
             self = .p256(key)
         } else if let key = try? P384.Signing.PrivateKey(x963Representation: data) {
             self = .p384(key)
@@ -95,6 +112,7 @@ enum ECPrivateKey {
 
     init?(bitCount: Int) {
         switch bitCount {
+        case ECCurveSize.p192: self = .p192(_P192.PrivateKey())
         case ECCurveSize.p256: self = .p256(P256.Signing.PrivateKey())
         case ECCurveSize.p384: self = .p384(P384.Signing.PrivateKey())
         case ECCurveSize.p521: self = .p521(P521.Signing.PrivateKey())
@@ -104,6 +122,7 @@ enum ECPrivateKey {
 
     var x963Representation: Data {
         switch self {
+        case let .p192(key): key.x963Representation
         case let .p256(key): key.x963Representation
         case let .p384(key): key.x963Representation
         case let .p521(key): key.x963Representation
@@ -114,6 +133,7 @@ enum ECPrivateKey {
 
     var publicKey: ECPublicKey {
         switch self {
+        case let .p192(key): .p192(key.publicKey)
         case let .p256(key): .p256(key.publicKey)
         case let .p384(key): .p384(key.publicKey)
         case let .p521(key): .p521(key.publicKey)
@@ -122,6 +142,9 @@ enum ECPrivateKey {
 
     func signature<D: Digest>(for digest: D, format: ECSignatureFormat) throws -> Data {
         switch self {
+        case let .p192(key):
+            let signature = try key.signature(for: digest)
+            return format == .der ? signature.derRepresentation : signature.rawRepresentation
         case let .p256(key):
             let signature = try key.signature(for: digest)
             return format == .der ? signature.derRepresentation : signature.rawRepresentation
@@ -134,14 +157,19 @@ enum ECPrivateKey {
         }
     }
 
-    func sharedSecret(with peer: ECKeyAgreementPublicKey) throws -> SharedSecret {
+    func sharedSecret(with peer: ECKeyAgreementPublicKey) throws -> Data {
         switch (self, peer) {
+        case let (.p192(key), .p192(peer)):
+            return try key.sharedSecret(with: peer)
         case let (.p256(key), .p256(peer)):
-            return try P256.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+            return try P256.KeyAgreement.PrivateKey(x963Representation: key.x963Representation)
+                .sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
         case let (.p384(key), .p384(peer)):
-            return try P384.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+            return try P384.KeyAgreement.PrivateKey(x963Representation: key.x963Representation)
+                .sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
         case let (.p521(key), .p521(peer)):
-            return try P521.KeyAgreement.PrivateKey(x963Representation: key.x963Representation).sharedSecretFromKeyAgreement(with: peer)
+            return try P521.KeyAgreement.PrivateKey(x963Representation: key.x963Representation)
+                .sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
         default:
             throw CryptoKitError.incorrectParameterSize
         }
@@ -151,6 +179,7 @@ enum ECPrivateKey {
 enum ECCurveSize {
     static let unspecified = 0
     static let defaultSize = 256
+    static let p192 = 192
     static let p256 = 256
     static let p384 = 384
     static let p521 = 521
@@ -376,7 +405,7 @@ public func SecKeyCopyKeyExchangeResult(
     }
     switch scheme {
     case .standard:
-        return secret.withUnsafeBytes { Data($0) }
+        return secret
     case let .x963(hash):
         let requestedSize = parameters[SecKeyKeyExchangeParameter.requestedSize.rawValue] as? Int
         let sharedInfo = parameters[SecKeyKeyExchangeParameter.sharedInfo.rawValue] as? Data ?? Data()
@@ -384,15 +413,7 @@ public func SecKeyCopyKeyExchangeResult(
             report(errSecParam, to: error)
             return nil
         }
-        let derived: SymmetricKey
-        switch hash {
-        case .sha1: derived = secret.x963DerivedSymmetricKey(using: Insecure.SHA1.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
-        case .sha224: derived = secret.x963DerivedSymmetricKey(using: SHA224.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
-        case .sha256: derived = secret.x963DerivedSymmetricKey(using: SHA256.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
-        case .sha384: derived = secret.x963DerivedSymmetricKey(using: SHA384.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
-        case .sha512: derived = secret.x963DerivedSymmetricKey(using: SHA512.self, sharedInfo: sharedInfo, outputByteCount: requestedSize)
-        }
-        return derived.withUnsafeBytes { Data($0) }
+        return x963DerivedKeyMaterial(secret, hash, sharedInfo: sharedInfo, byteCount: requestedSize)
     }
 }
 
@@ -403,5 +424,35 @@ private extension SecKey {
         case let .ecPrivateKey(key): key.publicKey
         case .publicKey, .privateKey: nil
         }
+    }
+}
+
+private enum X963KDF {
+    static let counterByteCount = 4
+}
+
+private func x963Blocks<H: HashFunction>(_ hash: H.Type, _ secret: Data, _ sharedInfo: Data, _ byteCount: Int) -> Data {
+    var output = Data()
+    var counter: UInt32 = 1
+    while output.count < byteCount {
+        var hasher = H()
+        hasher.update(data: secret)
+        hasher.update(data: withUnsafeBytes(of: counter.bigEndian) { Data($0) })
+        hasher.update(data: sharedInfo)
+        output += Data(hasher.finalize())
+        counter += 1
+    }
+    return output.prefix(byteCount)
+}
+
+func x963DerivedKeyMaterial(
+    _ secret: Data, _ hash: SecKeyAlgorithm.Hash, sharedInfo: Data, byteCount: Int
+) -> Data {
+    switch hash {
+    case .sha1: x963Blocks(Insecure.SHA1.self, secret, sharedInfo, byteCount)
+    case .sha224: x963Blocks(SHA224.self, secret, sharedInfo, byteCount)
+    case .sha256: x963Blocks(SHA256.self, secret, sharedInfo, byteCount)
+    case .sha384: x963Blocks(SHA384.self, secret, sharedInfo, byteCount)
+    case .sha512: x963Blocks(SHA512.self, secret, sharedInfo, byteCount)
     }
 }
