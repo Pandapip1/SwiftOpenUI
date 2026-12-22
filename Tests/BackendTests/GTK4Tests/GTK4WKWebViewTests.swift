@@ -270,6 +270,25 @@ final class GTK4WKWebViewTests: XCTestCase {
         XCTAssertEqual(proxy.requestLines.first, "GET http://through-proxy.invalid/page?q=1 HTTP/1.1")
     }
 
+    func testLoopbackDestinationsBypassTheDataStoreProxy() throws {
+        requireGTK()
+        let proxy = try LoopbackProxy(answer: "<script>window.webkit.messageHandlers.probe.postMessage('proxied')</script>")
+        defer { proxy.stop() }
+        let origin = try LoopbackProxy(answer: "<script>window.webkit.messageHandlers.probe.postMessage('direct')</script>")
+        defer { origin.stop() }
+        let recorder = Recorder()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore.proxyConfigurations = [proxyConfiguration(port: proxy.port)]
+        configuration.userContentController.add(recorder, name: "probe")
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(origin.port)/page")!))
+        spin { !recorder.messages.isEmpty }
+        XCTAssertEqual(recorder.messages.first as? String, "direct")
+        XCTAssertEqual(origin.requestLines.first, "GET /page HTTP/1.1")
+        XCTAssertTrue(proxy.requestLines.isEmpty)
+    }
+
     func testDataStoreProxyFailsClosed() throws {
         requireGTK()
         let closedPort = try LoopbackProxy.unusedPort()

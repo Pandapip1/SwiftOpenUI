@@ -70,11 +70,14 @@ public final class WKWebsiteDataStore: @unchecked Sendable {
         }
         precondition(proxyConfigurations.count == 1, "WebKitGTK takes one proxy per data store")
         precondition(!configuration.allowFailover, "WebKitGTK cannot fail over from a proxy to a direct connection")
+        precondition(configuration.matchDomains.isEmpty, "WebKitGTK cannot limit a proxy to some domains")
         let uri = "http://\(configuration.httpCONNECTProxy.debugDescription)"
-        let excluded = configuration.excludedDomains.map { UnsafePointer(strdup($0)) } + [nil]
+        let excluded = (Self.directHosts + configuration.excludedDomains).map { UnsafePointer(strdup($0)) } + [nil]
         defer { for pointer in excluded { free(UnsafeMutablePointer(mutating: pointer)) } }
         swift_openui_wk_session_use_proxy(networkSession, uri, excluded)
     }
+    private static let directHosts = ["localhost", "localhost.", "127.0.0.0/8", "::1"]
+
     public static func `default`() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: true) }
     public static func nonPersistent() -> WKWebsiteDataStore { WKWebsiteDataStore(isPersistent: false) }
 }
