@@ -21,6 +21,20 @@ backend.
 
 ---
 
+## 2026-12-22 — Linux/Shared — WKWebView and Network on WebKitGTK
+
+- **Shared surface:** the `WebKit` module is WebKitGTK-backed and built only where
+  WebKitGTK is enabled (a placeholder elsewhere, like Security). It adds
+  `WKWebView`, its navigation and UI delegates, script message handlers, content
+  rule lists and data store proxies. `WebPage` now sits on `WKWebView`; the GTK
+  backend renders the page's `WKWebView` and `_WebPageBackend` is gone. A Linux
+  `Network` module provides `ProxyConfiguration` and `NWEndpoint`.
+- **Impact:** apps importing `WebKit` or `Network` on Linux get Apple's API names.
+  `WKNavigationAction.shouldPerformDownload` needs WebKitGTK with
+  `webkit_navigation_action_get_download_attribute` (Pandapip1/WebKit patch).
+- **Ping:** Linux/GTK WebKit owner.
+- **Refs:** `Sources/WebKit`, `Sources/Network`, `Sources/Backend/GTK4/Rendering/GTKWebView.swift`.
+
 ## 2026-10-14 — Linux/Shared — AuthenticationServices and Security compatibility
 
 - **Shared surface:** added Linux modules matching Apple's current
