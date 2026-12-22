@@ -57,7 +57,7 @@ public enum AgeAssurance {
 
 #if os(Linux)
 /// A minimal Varlink client for systemd's user database.
-private enum UserDatabase {
+private nonisolated enum UserDatabase {
     static let socketPath = "/run/systemd/userdb/io.systemd.Multiplexer"
 
     /// The current user's age in whole years from their user record's
@@ -85,7 +85,7 @@ private enum UserDatabase {
         guard parts.count == 3 else { return nil }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
-        guard let birth = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+        guard let birth = calendar.date(from: Foundation.DateComponents(year: parts[0], month: parts[1], day: parts[2])),
               birth <= now,
               let years = calendar.dateComponents([.year], from: birth, to: now).year else { return nil }
         return years
