@@ -269,4 +269,82 @@ final class SecKeyECTests: XCTestCase {
             }
         }
     }
+
+    private struct ECIESCase {
+        let name: String
+        let algorithm: SecKeyAlgorithm
+        let isLegacy: Bool
+    }
+
+    private static let eciesCases = [
+        ECIESCase(name: "sstd1", algorithm: .eciesEncryptionStandardX963SHA1AESGCM, isLegacy: true),
+        ECIESCase(name: "sstd256", algorithm: .eciesEncryptionStandardX963SHA256AESGCM, isLegacy: true),
+        ECIESCase(name: "sstd512", algorithm: .eciesEncryptionStandardX963SHA512AESGCM, isLegacy: true),
+        ECIESCase(name: "scof256", algorithm: .eciesEncryptionCofactorX963SHA256AESGCM, isLegacy: true),
+        ECIESCase(name: "svar224", algorithm: .eciesEncryptionStandardVariableIVX963SHA224AESGCM, isLegacy: false),
+        ECIESCase(name: "svar256", algorithm: .eciesEncryptionStandardVariableIVX963SHA256AESGCM, isLegacy: false),
+        ECIESCase(name: "svar384", algorithm: .eciesEncryptionStandardVariableIVX963SHA384AESGCM, isLegacy: false),
+        ECIESCase(name: "svar512", algorithm: .eciesEncryptionStandardVariableIVX963SHA512AESGCM, isLegacy: false),
+        ECIESCase(name: "cvar256", algorithm: .eciesEncryptionCofactorVariableIVX963SHA256AESGCM, isLegacy: false),
+    ]
+
+    private static let gcmTagByteCount = 16
+
+    func testECIESDecryptsCiphertextsFromSecurityFramework() throws {
+        let plaintext = try fixture("hybrid-plaintext.bin")
+        for curve in Self.curves {
+            var error: Unmanaged<CFError>?
+            let privateKey = try XCTUnwrap(key(try fixture("ec-\(curve.bits).private"), isPrivate: true, error: &error))
+            for ecies in Self.eciesCases {
+                let ciphertext = try fixture("ec-\(curve.bits).ecies-\(ecies.name).ciphertext")
+                let label = "\(curve.bits) \(ecies.name)"
+                XCTAssertEqual(ciphertext.count, curve.publicByteCount + plaintext.count + Self.gcmTagByteCount, label)
+                XCTAssertEqual(SecKeyCreateDecryptedData(privateKey, ecies.algorithm, ciphertext as CFData, &error) as Data?, plaintext, label)
+            }
+        }
+    }
+
+    func testECIESRoundTripsAnyLengthWithFreshEphemeralKeys() throws {
+        let plaintext = try fixture("hybrid-plaintext.bin")
+        for curve in Self.curves {
+            var error: Unmanaged<CFError>?
+            let privateKey = try XCTUnwrap(key(try fixture("ec-\(curve.bits).private"), isPrivate: true, error: &error))
+            let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(privateKey))
+            for ecies in Self.eciesCases {
+                let label = "\(curve.bits) \(ecies.name)"
+                var seen: Set<Data> = []
+                for message in [Data(), Data([0x01]), plaintext] {
+                    let ciphertext = try XCTUnwrap(SecKeyCreateEncryptedData(publicKey, ecies.algorithm, message as CFData, &error) as Data?, label)
+                    XCTAssertEqual(ciphertext.count, curve.publicByteCount + message.count + Self.gcmTagByteCount, label)
+                    seen.insert(ciphertext.prefix(curve.publicByteCount))
+                    XCTAssertEqual(SecKeyCreateDecryptedData(privateKey, ecies.algorithm, ciphertext as CFData, &error) as Data?, message, label)
+                }
+                XCTAssertEqual(seen.count, 3, "ephemeral keys differ: \(label)")
+            }
+        }
+    }
+
+    func testECIESRejectsTamperedWrongKeyAndTruncatedCiphertexts() throws {
+        var error: Unmanaged<CFError>?
+        let privateKey = try XCTUnwrap(key(try fixture("ec-256.private"), isPrivate: true, error: &error))
+        let otherCurve = try XCTUnwrap(key(try fixture("ec-384.private"), isPrivate: true, error: &error))
+        let ciphertext = try fixture("ec-256.ecies-svar256.ciphertext")
+        var tamperedBody = ciphertext
+        tamperedBody[Self.curves[0].publicByteCount] ^= 0x01
+        var tamperedTag = ciphertext
+        tamperedTag[tamperedTag.count - 1] ^= 0x01
+        var tamperedKey = ciphertext
+        tamperedKey[1] ^= 0x01
+        let rejected = [tamperedBody, tamperedTag, tamperedKey, Data(ciphertext.prefix(Self.curves[0].publicByteCount)), Data()]
+        for (index, data) in rejected.enumerated() {
+            error = nil
+            XCTAssertNil(SecKeyCreateDecryptedData(privateKey, .eciesEncryptionStandardVariableIVX963SHA256AESGCM, data as CFData, &error), "\(index)")
+            XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam), "\(index)")
+        }
+        error = nil
+        XCTAssertNil(SecKeyCreateDecryptedData(privateKey, .eciesEncryptionStandardX963SHA256AESGCM, ciphertext as CFData, &error))
+        XCTAssertNil(SecKeyCreateDecryptedData(otherCurve, .eciesEncryptionStandardVariableIVX963SHA256AESGCM, ciphertext as CFData, &error))
+        XCTAssertTrue(SecKeyIsAlgorithmSupported(try XCTUnwrap(SecKeyCopyPublicKey(privateKey)), .encrypt, .eciesEncryptionStandardX963SHA256AESGCM))
+        XCTAssertTrue(SecKeyIsAlgorithmSupported(privateKey, .decrypt, .eciesEncryptionStandardX963SHA256AESGCM))
+    }
 }
