@@ -331,7 +331,7 @@ public func SecKeyIsAlgorithmSupported(_ key: SecKey, _ operation: SecKeyOperati
     case (.sign, .privateKey), (.verify, .publicKey), (.verify, .privateKey):
         return algorithm.signatureScheme != nil
     case (.encrypt, .publicKey), (.decrypt, .privateKey), (.decrypt, .publicKey):
-        return algorithm.encryptionScheme != nil
+        return algorithm.encryptionScheme != nil || algorithm.rsaHybridHash != nil
     case (.sign, .ecPrivateKey), (.verify, .ecPublicKey), (.verify, .ecPrivateKey):
         return algorithm.ecdsaScheme != nil
     case (.keyExchange, .ecPrivateKey):
@@ -485,6 +485,7 @@ public func SecKeyCreateEncryptedData(
     _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ plaintext: CFData,
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> CFData? {
+    if let hash = algorithm.rsaHybridHash { return rsaHybridEncrypt(key, hash, plaintext, error) }
     guard let padding = algorithm.encryptionScheme, case let .publicKey(publicKey) = key.material,
           let encryptionKey = try? _RSA.Encryption.PublicKey(unsafeDERRepresentation: publicKey.derRepresentation),
           let ciphertext = try? encryptionKey.encrypt(
@@ -501,6 +502,7 @@ public func SecKeyCreateDecryptedData(
     _ key: SecKey, _ algorithm: SecKeyAlgorithm, _ ciphertext: CFData,
     _ error: UnsafeMutablePointer<Unmanaged<CFError>?>?
 ) -> CFData? {
+    if let hash = algorithm.rsaHybridHash { return rsaHybridDecrypt(key, hash, ciphertext, error) }
     guard let padding = algorithm.encryptionScheme, case let .privateKey(privateKey) = key.material,
           let decryptionKey = try? _RSA.Encryption.PrivateKey(unsafeDERRepresentation: privateKey.derRepresentation),
           let plaintext = try? decryptionKey.decrypt(ciphertext, padding: rsaEncryptionPadding(padding)) else {

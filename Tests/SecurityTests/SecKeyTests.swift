@@ -583,4 +583,60 @@ final class SecKeyTests: XCTestCase {
         XCTAssertNotEqual(SecKeyGetTypeID(), 0)
         _ = key
     }
+
+    private static let hybridCases: [(String, SecKeyAlgorithm)] = [
+        ("rsa1", .rsaEncryptionOAEPSHA1AESGCM), ("rsa224", .rsaEncryptionOAEPSHA224AESGCM),
+        ("rsa256", .rsaEncryptionOAEPSHA256AESGCM), ("rsa384", .rsaEncryptionOAEPSHA384AESGCM),
+        ("rsa512", .rsaEncryptionOAEPSHA512AESGCM),
+    ]
+
+    private static let gcmTagByteCount = 16
+
+    func testHybridRSAEncryptionDecryptsCiphertextsFromSecurityFramework() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let plaintext = try fixture("hybrid-plaintext.bin")
+        for (name, algorithm) in Self.hybridCases {
+            let ciphertext = try fixture("key-a.hybrid-\(name).ciphertext")
+            XCTAssertEqual(ciphertext.count, Self.modulusByteCount + plaintext.count + Self.gcmTagByteCount, name)
+            XCTAssertEqual(SecKeyCreateDecryptedData(key, algorithm, ciphertext as CFData, &error) as Data?, plaintext, name)
+        }
+    }
+
+    func testHybridRSAEncryptionRoundTripsAnyLength() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        let plaintext = try fixture("hybrid-plaintext.bin")
+        for (name, algorithm) in Self.hybridCases {
+            for message in [Data(), Data([0x01]), plaintext, plaintext + plaintext + plaintext] {
+                let ciphertext = try XCTUnwrap(SecKeyCreateEncryptedData(publicKey, algorithm, message as CFData, &error) as Data?, name)
+                XCTAssertEqual(ciphertext.count, Self.modulusByteCount + message.count + Self.gcmTagByteCount, name)
+                XCTAssertEqual(SecKeyCreateDecryptedData(key, algorithm, ciphertext as CFData, &error) as Data?, message, name)
+            }
+        }
+    }
+
+    func testHybridRSAEncryptionRejectsTamperedAndTruncatedCiphertexts() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let ciphertext = try fixture("key-a.hybrid-rsa256.ciphertext")
+        var tamperedBody = ciphertext
+        tamperedBody[Self.modulusByteCount] ^= 0x01
+        var tamperedTag = ciphertext
+        tamperedTag[tamperedTag.count - 1] ^= 0x01
+        var tamperedKey = ciphertext
+        tamperedKey[0] ^= 0x01
+        let rejected = [
+            tamperedBody, tamperedTag, tamperedKey, Data(ciphertext.prefix(Self.modulusByteCount)),
+            Data(ciphertext.prefix(Self.modulusByteCount - 1)), Data(),
+        ]
+        for (index, data) in rejected.enumerated() {
+            error = nil
+            XCTAssertNil(SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA256AESGCM, data as CFData, &error), "\(index)")
+            XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam), "\(index)")
+        }
+        error = nil
+        XCTAssertNil(SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA1AESGCM, ciphertext as CFData, &error))
+    }
 }
