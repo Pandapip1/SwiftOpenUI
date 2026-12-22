@@ -639,4 +639,30 @@ final class SecKeyTests: XCTestCase {
         error = nil
         XCTAssertNil(SecKeyCreateDecryptedData(key, .rsaEncryptionOAEPSHA1AESGCM, ciphertext as CFData, &error))
     }
+
+    func testPKCS1DigestAlgorithmsSignDigestsOfAnyLengthLikeSecurityFramework() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let publicKeyDER = try fixture("key-a.public-pkcs1.der")
+        let cases: [(String, SecKeyAlgorithm)] = [
+            ("p256-10", .rsaSignatureDigestPKCS1v15SHA256), ("p256-40", .rsaSignatureDigestPKCS1v15SHA256),
+            ("p1-32", .rsaSignatureDigestPKCS1v15SHA1), ("p224-5", .rsaSignatureDigestPKCS1v15SHA224),
+            ("p224-28", .rsaSignatureDigestPKCS1v15SHA224),
+        ]
+        for (name, algorithm) in cases {
+            let input = try fixture("key-a.digest-pkcs1-\(name).input")
+            let expected = try fixture("key-a.digest-pkcs1-\(name).sig")
+            XCTAssertEqual(SecKeyCreateSignature(key, algorithm, input as CFData, &error) as Data?, expected, name)
+            XCTAssertTrue(verifies(keyDER: publicKeyDER, message: input, signature: expected, algorithm: algorithm), name)
+            XCTAssertFalse(verifies(keyDER: publicKeyDER, message: input + Data([0x00]), signature: expected, algorithm: algorithm), name)
+        }
+    }
+
+    func testPKCS1DigestAlgorithmsRefuseDigestsThatDoNotFitThePadding() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let tooLongByteCount = 245
+        XCTAssertNil(SecKeyCreateSignature(key, .rsaSignatureDigestPKCS1v15SHA256, Data(repeating: 0x01, count: tooLongByteCount) as CFData, &error))
+        XCTAssertEqual(CFErrorGetCode(try XCTUnwrap(error).takeRetainedValue()), Int(errSecParam))
+    }
 }

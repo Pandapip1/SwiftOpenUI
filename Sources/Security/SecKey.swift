@@ -62,6 +62,26 @@ public struct SecKeyAlgorithm: Hashable, Sendable {
             }
         }
 
+        var algorithmIdentifier: [UInt8] {
+            switch self {
+            case .sha1: Self.sha1Identifier
+            case .sha224: Self.sha224Identifier
+            case .sha256: Self.sha256Identifier
+            case .sha384: Self.sha384Identifier
+            case .sha512: Self.sha512Identifier
+            }
+        }
+
+        private static let sha1Identifier: [UInt8] = [0x30, 0x09, 0x06, 0x05, 0x2B, 0x0E, 0x03, 0x02, 0x1A, 0x05, 0x00]
+        private static let sha224Identifier = sha2Identifier(lastArc: 0x04)
+        private static let sha256Identifier = sha2Identifier(lastArc: 0x01)
+        private static let sha384Identifier = sha2Identifier(lastArc: 0x02)
+        private static let sha512Identifier = sha2Identifier(lastArc: 0x03)
+
+        private static func sha2Identifier(lastArc: UInt8) -> [UInt8] {
+            [0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, lastArc, 0x05, 0x00]
+        }
+
         private static let appleSHA224PSSNamedSaltByteCount = 24
 
         var namedSaltByteCount: Int {
@@ -389,6 +409,8 @@ private enum Operation {
     ) throws -> _RSA.Signing.RSASignature {
         let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
         switch scheme {
+        case let .hashed(.digest, .pkcs1v15, hash):
+            return try key.signature(forUnsafeUncheckedPKCS1v1_5Payload: digestInfo(hash, data))
         case let .hashed(input, padding, hash):
             let padding = rsaPadding(padding)
             switch hash {
@@ -411,6 +433,8 @@ private enum Operation {
     ) -> Bool {
         let modulusByteCount = key.keySizeInBits / UInt8.bitWidth
         switch scheme {
+        case let .hashed(.digest, .pkcs1v15, hash):
+            return key.isValidSignature(signature, forUnsafeUncheckedPKCS1v1_5Payload: digestInfo(hash, data))
         case let .hashed(input, padding, hash):
             let padding = rsaPadding(padding)
             switch hash {
@@ -426,6 +450,30 @@ private enum Operation {
             return data.first.map { $0 != 0 } ?? false
                 && key.isValidSignature(signature, forUnsafeUncheckedUnpaddedBlock: leftPadded(data, to: modulusByteCount))
         }
+    }
+
+    static let sequenceTag: UInt8 = 0x30
+    static let octetStringTag: UInt8 = 0x04
+    static let shortFormLengthLimit = 128
+    static let longFormFlag: UInt8 = 0x80
+
+    static func derLength(_ count: Int) -> [UInt8] {
+        guard count >= shortFormLengthLimit else { return [UInt8(count)] }
+        var bytes: [UInt8] = []
+        var rest = count
+        while rest > 0 {
+            bytes.insert(UInt8(truncatingIfNeeded: rest), at: 0)
+            rest >>= UInt8.bitWidth
+        }
+        return [longFormFlag | UInt8(bytes.count)] + bytes
+    }
+
+    static func derElement(_ tag: UInt8, _ content: [UInt8]) -> [UInt8] {
+        [tag] + derLength(content.count) + content
+    }
+
+    static func digestInfo(_ hash: SecKeyAlgorithm.Hash, _ digest: Data) -> [UInt8] {
+        derElement(sequenceTag, hash.algorithmIdentifier + derElement(octetStringTag, Array(digest)))
     }
 
     static func leftPadded(_ data: Data, to byteCount: Int) -> Data {
