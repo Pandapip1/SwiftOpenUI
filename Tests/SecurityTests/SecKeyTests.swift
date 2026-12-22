@@ -695,4 +695,21 @@ final class SecKeyTests: XCTestCase {
             }
         }
     }
+
+    func testPKCS1DecryptionOfAMalformedCiphertextSucceedsWithAStableMessage() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let largestMessageByteCount = Self.modulusByteCount - 11
+        for name in ["oaep1", "oaep256", "oaep512"] {
+            let ciphertext = try fixture("key-a.encryption-\(name).ciphertext")
+            let first = try XCTUnwrap(SecKeyCreateDecryptedData(key, .rsaEncryptionPKCS1, ciphertext as CFData, &error) as Data?, name)
+            let second = try XCTUnwrap(SecKeyCreateDecryptedData(key, .rsaEncryptionPKCS1, ciphertext as CFData, &error) as Data?, name)
+            XCTAssertEqual(first, second, name)
+            XCTAssertLessThanOrEqual(first.count, largestMessageByteCount, name)
+            XCTAssertNotEqual(first, Self.encryptedMessage, name)
+        }
+        let first = try XCTUnwrap(SecKeyCreateDecryptedData(key, .rsaEncryptionPKCS1, try fixture("key-a.encryption-oaep1.ciphertext") as CFData, &error) as Data?)
+        let other = try XCTUnwrap(SecKeyCreateDecryptedData(key, .rsaEncryptionPKCS1, try fixture("key-a.encryption-oaep256.ciphertext") as CFData, &error) as Data?)
+        XCTAssertNotEqual(first, other)
+    }
 }

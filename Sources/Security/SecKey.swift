@@ -528,7 +528,7 @@ public func SecKeyVerifySignature(
 private func rsaEncryptionPadding(_ padding: SecKeyAlgorithm.EncryptionPadding) -> _RSA.Encryption.Padding {
     switch padding {
     case .raw: ._WEAK_AND_INSECURE_NO_PADDING
-    case .pkcs1v15: ._WEAK_AND_INSECURE_PKCS_V1_5
+    case .pkcs1v15: ._WEAK_AND_INSECURE_PKCS_V1_5_IMPLICIT_REJECTION
     case let .oaep(hash):
         switch hash {
         case .sha1: .PKCS1_OAEP
