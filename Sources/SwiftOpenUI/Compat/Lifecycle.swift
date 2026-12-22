@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where the scene (window) showing a view is in its life.
-public enum LifecyclePhase: Sendable, Hashable {
+nonisolated public enum LifecyclePhase: Sendable, Hashable {
     /// In front, taking input.
     case active
     /// Visible but not taking input (another window or app is in front).
@@ -12,7 +12,7 @@ public enum LifecyclePhase: Sendable, Hashable {
 
 /// Something that happened to the scene showing a view, or to the
 /// application. Same API on every backend; see `View.onLifecycle`.
-public enum LifecycleEvent: Sendable, Hashable {
+nonisolated public enum LifecycleEvent: Sendable, Hashable {
     /// The scene's phase changed.
     case phase(LifecyclePhase)
     /// The application is about to quit. Work must finish before the

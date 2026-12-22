@@ -7,7 +7,7 @@ import Glibc
 /// "ask a parent" flow. Apps have no passcode of their own: the parent's
 /// authority is the system's. Same API as the SwiftUI backend's.
 public enum SystemParentalControls {
-    public enum Status: Sendable, Equatable {
+    nonisolated public enum Status: Sendable, Equatable {
         /// The system reports no parental controls for this user.
         case notSupervised
         /// A parent manages this user. `allowsInstallingApps`: whether the
@@ -18,7 +18,7 @@ public enum SystemParentalControls {
         case unavailable
     }
 
-    public enum Request: Sendable, Equatable {
+    nonisolated public enum Request: Sendable, Equatable {
         /// The question went to the parent; its answer arrives later on
         /// `parentResponses()` with this id.
         case sent(id: UUID)
@@ -26,7 +26,7 @@ public enum SystemParentalControls {
         case unavailable
     }
 
-    public struct ParentResponse: Sendable, Equatable {
+    nonisolated public struct ParentResponse: Sendable, Equatable {
         public let requestID: UUID
         public let approved: Bool
 

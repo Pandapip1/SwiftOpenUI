@@ -5,7 +5,7 @@ import Foundation
 /// local-network permission, and camera access goes through the portal, which
 /// asks each time, so there is no settings page to open.
 public enum PrivacySettings {
-    public enum Area: Sendable {
+    nonisolated public enum Area: Sendable {
         case localNetwork
         case camera
     }

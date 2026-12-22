@@ -126,7 +126,7 @@ public struct AdaptiveActionMenu<Value>: View {
 
 /// A dialog's standard keyboard shortcut: Return for the default action,
 /// Escape for cancel.
-public enum DialogShortcut: Sendable, Equatable {
+nonisolated public enum DialogShortcut: Sendable, Equatable {
     case defaultAction
     case cancelAction
 }

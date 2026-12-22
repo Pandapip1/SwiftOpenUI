@@ -1,7 +1,7 @@
 import Foundation
 
 /// SwiftUI's `ButtonRole`. Roles decide placement and styling in alerts and dialogs.
-public struct ButtonRole: Equatable, Sendable {
+nonisolated public struct ButtonRole: Equatable, Sendable {
     fileprivate let raw: Int
     public static let cancel = ButtonRole(raw: 0)
     public static let destructive = ButtonRole(raw: 1)

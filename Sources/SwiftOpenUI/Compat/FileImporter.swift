@@ -1,7 +1,7 @@
 import Foundation
 
 /// A minimal stand-in for `UniformTypeIdentifiers.UTType`, enough to describe what a file picker should offer.
-public struct UTType: Hashable, Sendable {
+nonisolated public struct UTType: Hashable, Sendable {
     public let identifier: String
     /// File name extensions (without the dot) that belong to this type; empty means "any file".
     public let filenameExtensions: [String]

@@ -8,7 +8,7 @@ import Glibc
 /// the answer: age changes over time, and the platform is the authority.
 /// Same API as the SwiftUI backend's implementation.
 public enum AgeAssurance {
-    public enum Answer: Sendable, Equatable {
+    nonisolated public enum Answer: Sendable, Equatable {
         /// The age range the platform shared, bounds inclusive and in years.
         /// Either bound can be open. The bounds are no finer than the gates
         /// that were asked for.
