@@ -85,6 +85,18 @@ var targets: [Target] = [
         path: "Tests/SwiftOpenUITests"
     ),
     .testTarget(
+        name: "SecurityTests",
+        dependencies: {
+            #if os(Linux)
+            return ["Security"]
+            #else
+            return []
+            #endif
+        }(),
+        path: "Tests/SecurityTests",
+        resources: [.copy("Fixtures")]
+    ),
+    .testTarget(
         name: "CredentialStorageTests",
         dependencies: ["CredentialStorage", "SecureMemory"],
         path: "Tests/CredentialStorageTests"
@@ -158,7 +170,11 @@ targets += [
     ),
     .target(
         name: "Security",
-        dependencies: ["CSecret", "CSodium", "SecureMemory"],
+        dependencies: [
+            "CSecret", "CSodium", "SecureMemory",
+            .product(name: "Crypto", package: "swift-crypto"),
+            .product(name: "_CryptoExtras", package: "swift-crypto"),
+        ],
         path: "Sources/Security"
     ),
     // Logger and OSSignposter, writing to the systemd journal and stderr.
@@ -620,6 +636,10 @@ targets += [
 #if os(macOS)
 let deps: [Package.Dependency] = [
     .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", from: "0.20.0"),
+]
+#elseif os(Linux)
+let deps: [Package.Dependency] = [
+    .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
 ]
 #else
 let deps: [Package.Dependency] = []

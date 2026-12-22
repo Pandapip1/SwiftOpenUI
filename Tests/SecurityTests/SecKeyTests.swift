@@ -1,0 +1,196 @@
+import Foundation
+import Security
+import XCTest
+
+final class SecKeyTests: XCTestCase {
+    private static let sha512Algorithm = SecKeyAlgorithm.rsaSignatureMessagePKCS1v15SHA512
+
+    private func fixture(_ name: String) throws -> Data {
+        let url = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/\(name)")
+        return try Data(contentsOf: url)
+    }
+
+    private func publicKey(_ der: Data, error: inout Unmanaged<CFError>?) -> SecKey? {
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPublic,
+        ]
+        return SecKeyCreateWithData(der as CFData, attributes as CFDictionary, &error)
+    }
+
+    private func privateKey(_ der: Data, error: inout Unmanaged<CFError>?) -> SecKey? {
+        let attributes: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeRSA,
+            kSecAttrKeyClass: kSecAttrKeyClassPrivate,
+        ]
+        return SecKeyCreateWithData(der as CFData, attributes as CFDictionary, &error)
+    }
+
+    private func verifies(keyDER: Data, message: Data, signature: Data) -> Bool {
+        var error: Unmanaged<CFError>?
+        guard let key = publicKey(keyDER, error: &error) else { return false }
+        return SecKeyVerifySignature(key, Self.sha512Algorithm, message as CFData, signature as CFData, &error)
+    }
+
+    func testAcceptsOpenSSLSignatures() throws {
+        let message = try fixture("message.txt")
+        for key in ["a", "b", "c"] {
+            XCTAssertTrue(
+                verifies(keyDER: try fixture("key-\(key).public-pkcs1.der"), message: message,
+                         signature: try fixture("key-\(key).signature.bin")),
+                "key \(key)"
+            )
+        }
+    }
+
+    func testAcceptsPublishedPluginSignature() throws {
+        XCTAssertTrue(verifies(keyDER: try fixture("patreon-public-pkcs1.der"),
+                               message: try fixture("patreon-script.js"),
+                               signature: try fixture("patreon-signature.bin")))
+    }
+
+    func testRejectsChangedPublishedPluginScript() throws {
+        let script = try fixture("patreon-script.js")
+        XCTAssertFalse(verifies(keyDER: try fixture("patreon-public-pkcs1.der"),
+                                message: script + Data(" ".utf8),
+                                signature: try fixture("patreon-signature.bin")))
+        XCTAssertFalse(verifies(keyDER: try fixture("patreon-public-pkcs1.der"),
+                                message: Data(script.dropLast()),
+                                signature: try fixture("patreon-signature.bin")))
+    }
+
+    func testRejectsChangedMessage() throws {
+        let message = try fixture("message.txt")
+        let key = try fixture("key-a.public-pkcs1.der")
+        let signature = try fixture("key-a.signature.bin")
+        XCTAssertFalse(verifies(keyDER: key, message: message + Data([0x00]), signature: signature))
+        XCTAssertFalse(verifies(keyDER: key, message: Data(), signature: signature))
+        XCTAssertFalse(verifies(keyDER: key, message: Data(message.dropFirst()), signature: signature))
+    }
+
+    func testRejectsChangedSignature() throws {
+        let message = try fixture("message.txt")
+        let key = try fixture("key-a.public-pkcs1.der")
+        let signature = try fixture("key-a.signature.bin")
+        for index in [signature.startIndex, signature.endIndex - 1] {
+            var changed = signature
+            changed[index] ^= 0x01
+            XCTAssertFalse(verifies(keyDER: key, message: message, signature: changed), "byte \(index)")
+        }
+    }
+
+    func testRejectsSignatureOfTheWrongLength() throws {
+        let message = try fixture("message.txt")
+        let key = try fixture("key-a.public-pkcs1.der")
+        let signature = try fixture("key-a.signature.bin")
+        XCTAssertFalse(verifies(keyDER: key, message: message, signature: Data()))
+        XCTAssertFalse(verifies(keyDER: key, message: message, signature: Data(signature.dropLast())))
+        XCTAssertFalse(verifies(keyDER: key, message: message, signature: signature + Data([0x00])))
+        XCTAssertFalse(verifies(keyDER: key, message: message, signature: Data(signature.dropFirst())))
+    }
+
+    func testRejectsAnotherKeysSignature() throws {
+        let message = try fixture("message.txt")
+        XCTAssertFalse(verifies(keyDER: try fixture("key-b.public-pkcs1.der"), message: message,
+                                signature: try fixture("key-a.signature.bin")))
+        XCTAssertFalse(verifies(keyDER: try fixture("key-a.public-pkcs1.der"), message: message,
+                                signature: try fixture("key-b.signature.bin")))
+        XCTAssertFalse(verifies(keyDER: try fixture("key-c.public-pkcs1.der"), message: message,
+                                signature: try fixture("key-a.signature.bin")))
+    }
+
+    func testVerifyReportsVerifyFailedForARejectedSignature() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(publicKey(try fixture("key-a.public-pkcs1.der"), error: &error))
+        for signature in [try fixture("key-b.signature.bin"), Data()] {
+            error = nil
+            XCTAssertFalse(SecKeyVerifySignature(key, Self.sha512Algorithm, try fixture("message.txt") as CFData,
+                                                 signature as CFData, &error))
+            let reported = try XCTUnwrap(error).takeRetainedValue()
+            XCTAssertEqual(CFErrorGetDomain(reported) as String, kCFErrorDomainOSStatus as String)
+            XCTAssertEqual(CFErrorGetCode(reported), Int(errSecVerifyFailed))
+        }
+    }
+
+    func testAcceptsPublicKeysInSubjectPublicKeyInfoForm() throws {
+        let message = try fixture("message.txt")
+        for key in ["a", "c"] {
+            XCTAssertTrue(
+                verifies(keyDER: try fixture("key-\(key).public-spki.der"), message: message,
+                         signature: try fixture("key-\(key).signature.bin")),
+                "key \(key)"
+            )
+        }
+    }
+
+    func testCreateReportsParamForUnsupportedAttributes() throws {
+        let der = try fixture("key-a.public-pkcs1.der")
+        let unsupported: [[CFString: Any]] = [
+            [:],
+            [kSecAttrKeyType: kSecAttrKeyTypeRSA],
+            [kSecAttrKeyClass: kSecAttrKeyClassPublic],
+            [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPrivate],
+        ]
+        for attributes in unsupported {
+            var error: Unmanaged<CFError>?
+            XCTAssertNil(SecKeyCreateWithData(der as CFData, attributes as CFDictionary, &error), "\(attributes)")
+            let reported = try XCTUnwrap(error, "\(attributes)").takeRetainedValue()
+            XCTAssertEqual(CFErrorGetDomain(reported) as String, kCFErrorDomainOSStatus as String)
+            XCTAssertEqual(CFErrorGetCode(reported), Int(errSecParam))
+        }
+    }
+
+    func testCreateReportsAnErrorForMalformedKeyData() throws {
+        let valid = try fixture("key-a.public-pkcs1.der")
+        let malformed: [(String, Data)] = [
+            ("empty", Data()),
+            ("truncated", Data(valid.dropLast(8))),
+            ("header only", Data(valid.prefix(4))),
+            ("not DER", Data(repeating: 0xA5, count: valid.count)),
+            ("wrong outer tag", Data([0x31]) + valid.dropFirst()),
+            ("private key as public key", try fixture("key-a.private-pkcs1.der")),
+        ]
+        for (name, data) in malformed {
+            var error: Unmanaged<CFError>?
+            XCTAssertNil(publicKey(data, error: &error), name)
+            let reported = try XCTUnwrap(error, name).takeRetainedValue()
+            XCTAssertEqual(CFErrorGetCode(reported), Int(errSecParam), name)
+        }
+    }
+
+    func testPublicKeyMaterialRoundTrips() throws {
+        var error: Unmanaged<CFError>?
+        let der = try fixture("key-a.public-pkcs1.der")
+        let key = try XCTUnwrap(publicKey(der, error: &error))
+        XCTAssertEqual(SecKeyCopyExternalRepresentation(key, &error) as Data?, der)
+    }
+
+    func testPrivateKeySignsDeterministically() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        let signature = SecKeyCreateSignature(key, Self.sha512Algorithm, try fixture("message.txt") as CFData, &error)
+        XCTAssertEqual(signature as Data?, try fixture("key-a.signature.bin"))
+    }
+
+    func testPrivateKeyExposesItsPublicKey() throws {
+        var error: Unmanaged<CFError>?
+        let key = try XCTUnwrap(privateKey(try fixture("key-a.private-pkcs1.der"), error: &error))
+        XCTAssertEqual(SecKeyCopyExternalRepresentation(key, &error) as Data?, try fixture("key-a.private-pkcs1.der"))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(key))
+        XCTAssertEqual(SecKeyCopyExternalRepresentation(publicKey, &error) as Data?, try fixture("key-a.public-pkcs1.der"))
+    }
+
+    func testGeneratedKeysSignAndVerify() throws {
+        let keySizeInBits = 2048
+        let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: keySizeInBits]
+        var error: Unmanaged<CFError>?
+        let privateKey = try XCTUnwrap(SecKeyCreateRandomKey(attributes as CFDictionary, &error))
+        let publicKey = try XCTUnwrap(SecKeyCopyPublicKey(privateKey))
+        let message = try fixture("message.txt")
+        let signature = try XCTUnwrap(SecKeyCreateSignature(privateKey, Self.sha512Algorithm, message as CFData, &error) as Data?)
+        XCTAssertEqual(signature.count, keySizeInBits / 8)
+        XCTAssertTrue(SecKeyVerifySignature(publicKey, Self.sha512Algorithm, message as CFData, signature as CFData, &error))
+        XCTAssertFalse(SecKeyVerifySignature(publicKey, Self.sha512Algorithm, (message + Data([0x00])) as CFData, signature as CFData, &error))
+        error?.release()
+    }
+}
