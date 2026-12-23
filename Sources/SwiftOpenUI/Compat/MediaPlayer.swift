@@ -97,7 +97,7 @@ nonisolated public class AVAsyncProperty<Root, Value>: @unchecked Sendable {
 nonisolated public protocol AVAsynchronousKeyValueLoading: AnyObject {
 }
 
-public extension AVAsynchronousKeyValueLoading {
+nonisolated public extension AVAsynchronousKeyValueLoading {
     func load<T>(
         _ property: AVAsyncProperty<Self, T>,
         isolation: isolated (any Actor)? = #isolation
@@ -159,7 +159,7 @@ nonisolated open class AVAsset: AVAsynchronousKeyValueLoading, @unchecked Sendab
     }
 }
 
-public extension AVAsyncProperty where Root: AVAsset, Value == [AVMediaCharacteristic] {
+nonisolated public extension AVAsyncProperty where Root: AVAsset, Value == [AVMediaCharacteristic] {
     static var availableMediaCharacteristicsWithMediaSelectionOptions: Self {
         Self { $0.loadedMediaSelectionCharacteristics() }
     }
