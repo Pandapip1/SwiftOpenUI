@@ -168,7 +168,7 @@ targets += [
     // MXMetricManager, delivering crashes recorded by systemd-coredump.
     .target(name: "MetricKit", path: "Sources/MetricKit"),
     .testTarget(name: "OSCompatTests", dependencies: ["os", "MetricKit"], path: "Tests/OSCompatTests"),
-    .testTarget(name: "NetworkCompatTests", dependencies: ["Network"], path: "Tests/NetworkCompatTests"),
+    .testTarget(name: "NetworkCompatTests", dependencies: ["Network"], path: "Tests/NetworkCompatTests", exclude: ["Divergences.md"]),
 ]
 #else
 targets += [
@@ -177,7 +177,11 @@ targets += [
     .target(name: "MetricKitCompatStub", path: "Sources/MetricKitCompatStub"),
     .target(name: "AuthenticationServicesCompatStub", path: "Sources/AuthenticationServicesCompatStub"),
     .target(name: "SecurityCompatStub", path: "Sources/SecurityCompatStub"),
-    .testTarget(name: "NetworkCompatTests", path: "Tests/NetworkCompatTests"),
+    .testTarget(
+        name: "NetworkCompatTests",
+        path: "Tests/NetworkCompatTests",
+        exclude: ["Divergences.md", "ProxyConfigurationDivergenceTests.swift"]
+    ),
 ]
 #endif
 
