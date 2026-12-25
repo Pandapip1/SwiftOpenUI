@@ -9,9 +9,19 @@ final class NWListenerTests: XCTestCase {
     private static let timeout: TimeInterval = 10
     private let queue = DispatchQueue(label: "NWListenerTests")
 
+    func testListenerWithoutAConnectionHandlerFailsToStart() throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        defer { listener.cancel() }
+        let failed = expectation(description: "failed")
+        listener.stateUpdateHandler = { if case .failed(.posix(.EINVAL)) = $0 { failed.fulfill() } }
+        listener.start(queue: queue)
+        wait(for: [failed], timeout: Self.timeout)
+    }
+
     func testListenerOnAnyPortBecomesReadyWithAnAssignedPort() throws {
         let listener = try NWListener(using: .tcp, on: .any)
         defer { listener.cancel() }
+        listener.newConnectionHandler = { $0.cancel() }
         XCTAssertEqual(listener.port?.rawValue, NWEndpoint.Port.any.rawValue)
         let port = try start(listener)
         XCTAssertNotEqual(port, NWEndpoint.Port.any.rawValue)
@@ -68,6 +78,7 @@ final class NWListenerTests: XCTestCase {
 
     func testCancelledListenerReportsCancelledAndRefusesConnections() throws {
         let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { $0.cancel() }
         let port = try start(listener)
         let cancelled = expectation(description: "cancelled")
         listener.stateUpdateHandler = { if case .cancelled = $0 { cancelled.fulfill() } }
@@ -79,9 +90,11 @@ final class NWListenerTests: XCTestCase {
     func testListenerOnAPortInUseFails() throws {
         let first = try NWListener(using: .tcp, on: .any)
         defer { first.cancel() }
+        first.newConnectionHandler = { $0.cancel() }
         let port = try XCTUnwrap(NWEndpoint.Port(rawValue: try start(first)))
         let second = try NWListener(using: .tcp, on: port)
         defer { second.cancel() }
+        second.newConnectionHandler = { $0.cancel() }
         let failed = expectation(description: "failed")
         second.stateUpdateHandler = { if case .failed = $0 { failed.fulfill() } }
         second.start(queue: queue)
@@ -90,10 +103,20 @@ final class NWListenerTests: XCTestCase {
 
     private func start(_ listener: NWListener) throws -> UInt16 {
         let ready = expectation(description: "ready")
-        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        let states = StateLog()
+        listener.stateUpdateHandler = { state in
+            states.append("\(state)")
+            if case .ready = state { ready.fulfill() }
+        }
         listener.start(queue: queue)
-        wait(for: [ready], timeout: Self.timeout)
+        let result = XCTWaiter().wait(for: [ready], timeout: Self.timeout)
+        guard result == .completed else { throw StartFailure(states: states.all) }
         return try XCTUnwrap(listener.port?.rawValue)
+    }
+
+    private struct StartFailure: Error, CustomStringConvertible {
+        let states: [String]
+        var description: String { "listener not ready; states: \(states)" }
     }
 
     private func exchange(host: String, port: UInt16, sending text: String?) throws -> String {
@@ -123,6 +146,15 @@ final class NWListenerTests: XCTestCase {
         }
         return String(decoding: all, as: UTF8.self)
     }
+}
+
+private final class StateLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var states: [String] = []
+
+    var all: [String] { lock.withLock { states } }
+
+    func append(_ state: String) { lock.withLock { states.append(state) } }
 }
 
 private final class Recorder: @unchecked Sendable {

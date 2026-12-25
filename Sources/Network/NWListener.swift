@@ -55,6 +55,7 @@ public final class NWListener: @unchecked Sendable {
 
     private func listen(on queue: DispatchQueue) {
         guard state == .setup else { return }
+        guard newConnectionHandler != nil else { return transition(to: .failed(.posix(.EINVAL))) }
         let descriptor = Socket.stream(family: AF_INET6)
         guard descriptor >= 0 else { return transition(to: .failed(.current())) }
         var off: Int32 = 0
@@ -94,8 +95,7 @@ public final class NWListener: @unchecked Sendable {
                 close(client)
                 continue
             }
-            let connection = NWConnection(descriptor: client)
-            if let handler = newConnectionHandler { handler(connection) } else { connection.cancel() }
+            newConnectionHandler?(NWConnection(descriptor: client))
         }
     }
 
